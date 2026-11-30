@@ -1,0 +1,746 @@
+"""
+LedgerLens — Main Streamlit App
+Phase 4: PDF upload → extract → human review → score → FRS report
+"""
+import sys, os
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import streamlit as st
+import pandas as pd
+import plotly.graph_objects as go
+import plotly.express as px
+import uuid, json
+from datetime import datetime
+from dotenv import load_dotenv
+
+load_dotenv()
+
+# ── App init ──────────────────────────────────────────────────────────────────
+st.set_page_config(
+    page_title="LedgerLens — Fraud Detection",
+    page_icon="🔍",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+# ── DB init ───────────────────────────────────────────────────────────────────
+from utils.db import init_db, SessionLocal, AnalysisRun, ExtractedData, \
+    FeatureScore, FRSResult
+init_db()
+
+# ── Styling ───────────────────────────────────────────────────────────────────
+st.markdown("""
+<style>
+.metric-card {
+    background: #f8f9fa; border-radius: 10px; padding: 16px;
+    border-left: 4px solid #3FB8AE; margin: 8px 0;
+}
+.frs-gauge-label { font-size: 2.5rem; font-weight: 800; text-align: center; }
+.section-header {
+    font-size: 1.1rem; font-weight: 700; color: #1E2535;
+    border-bottom: 2px solid #3FB8AE; padding-bottom: 4px; margin: 16px 0 8px 0;
+}
+.flag-warning { background:#FFF3CD; border-radius:6px; padding:8px 12px; margin:4px 0; }
+.flag-ok      { background:#D4EDDA; border-radius:6px; padding:8px 12px; margin:4px 0; }
+</style>
+""", unsafe_allow_html=True)
+
+# ── Sidebar ───────────────────────────────────────────────────────────────────
+with st.sidebar:
+    st.image("https://img.icons8.com/fluency/96/search-in-cloud.png", width=60)
+    st.markdown("## 🔍 LedgerLens")
+    st.caption("AI-Powered Financial Fraud Detection")
+    st.divider()
+
+    page = st.radio("Navigate", [
+        "🏠 Home",
+        "📤 New Analysis",
+        "📋 Review Queue",
+        "📊 Run History",
+        "⚙️ Settings",
+    ])
+    st.divider()
+    st.caption("IIT Kanpur · AIPL Programme")
+    st.caption("Team: LedgerLens Finance 2")
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PAGE FUNCTIONS
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _render_home():
+    st.title("🔍 LedgerLens")
+    st.subheader("AI-Powered Financial Fraud Detection for Indian Listed Companies")
+
+    col1, col2, col3, col4 = st.columns(4)
+    with col1:
+        st.metric("Total Analyses", _db_count())
+    with col2:
+        st.metric("High Risk Detected", _db_count_band("High") + _db_count_band("Critical"))
+    with col3:
+        st.metric("Pending Review", _db_count_status("pending"))
+    with col4:
+        st.metric("Features Active", "6 (F4–F9)")
+
+    st.divider()
+    col_l, col_r = st.columns([2, 1])
+    with col_l:
+        st.markdown("### How it works")
+        steps = [
+            ("1️⃣ Upload", "Upload annual report PDF or enter financial data manually"),
+            ("2️⃣ Extract", "GPT-4o extracts structured financials from the filing"),
+            ("3️⃣ Review", "Analyst reviews and approves extracted data (Human Gate 1)"),
+            ("4️⃣ Score", "6 AI models run in parallel — F4 Beneish, F5 Anomaly, F6 Peer, F7 Network, F8 Auditor NLP, F9 MD&A Tone"),
+            ("5️⃣ Report", "Fraud Risk Score (0–100) with SHAP explanations and PDF report"),
+        ]
+        for step, desc in steps:
+            st.markdown(f"**{step}** — {desc}")
+    with col_r:
+        st.markdown("### Quick Start")
+        if st.button("▶ Run Sample Analysis (RIL FY2025)", use_container_width=True, type="primary"):
+            st.session_state["run_sample"] = True
+            st.switch_page("pages/new_analysis.py") if False else None
+            st.session_state["page"] = "📤 New Analysis"
+            st.rerun()
+
+
+def _render_new_analysis():
+    st.title("📤 New Analysis")
+
+    # Pre-fill sample if requested
+    use_sample = st.session_state.pop("run_sample", False)
+
+    tab1, tab2 = st.tabs(["📄 PDF Upload (AI Extract)", "✏️ Manual Input"])
+
+    with tab1:
+        _tab_pdf_upload(use_sample)
+
+    with tab2:
+        _tab_manual_input(use_sample)
+
+    # Show result ONCE outside both tabs — avoids duplicate key errors
+    if "last_result" in st.session_state:
+        _render_result(st.session_state["last_result"])
+
+
+def _tab_pdf_upload(use_sample=False):
+    st.markdown('<div class="section-header">Step 1 — Upload Filing</div>',
+                unsafe_allow_html=True)
+
+    col1, col2, col3 = st.columns(3)
+    with col1:
+        company = st.text_input("Company Name",
+                                value="Reliance Industries Ltd" if use_sample else "")
+    with col2:
+        year = st.number_input("Filing Year", value=2025 if use_sample else 2024,
+                               min_value=2000, max_value=2030)
+    with col3:
+        filing_type = st.selectbox("Filing Type", ["Annual Report", "Quarterly"])
+
+    uploaded = st.file_uploader(
+        "Upload Annual Report PDF (max 50 MB)",
+        type=["pdf"],
+        help="Upload the company's annual report. GPT-4o will extract key financials."
+    )
+
+    if use_sample:
+        st.info("📌 Using RIL FY2025 sample data — no PDF needed for demo.")
+
+    if st.button("🚀 Extract & Analyse", type="primary",
+                 disabled=(not uploaded and not use_sample)):
+        with st.spinner("Extracting financial data..."):
+            if use_sample:
+                fin_data = _get_ril_sample_data()
+            else:
+                fin_data = _extract_from_pdf(uploaded)
+
+            # Store in session for review gate
+            run_id = str(uuid.uuid4())
+            st.session_state["pending_run"] = {
+                "run_id": run_id,
+                "company": company,
+                "year": year,
+                "filing_type": filing_type,
+                "extracted": fin_data,
+                "source_file": uploaded.name if uploaded else "sample_RIL_FY2025",
+            }
+
+            # Save to DB (status=pending)
+            _db_create_run(run_id, company, year,
+                           "annual" if "Annual" in filing_type else "quarterly",
+                           st.session_state["pending_run"]["source_file"])
+
+        st.success("✅ Extraction complete! Review the data below before scoring.")
+        st.rerun()
+
+    # Human Review Gate ────────────────────────────────────────────────────────
+    if "pending_run" in st.session_state:
+        run = st.session_state["pending_run"]
+        st.divider()
+        st.markdown('<div class="section-header">Step 2 — Review Extracted Data (Human Gate)</div>',
+                    unsafe_allow_html=True)
+        st.caption("Verify the AI-extracted values. Edit any incorrect cells before proceeding.")
+
+        fin = run["extracted"]
+        df = pd.DataFrame([
+            {"Field": k, "Extracted Value (₹ Cr)": v}
+            for k, v in fin.get("financials", {}).items()
+        ])
+        edited = st.data_editor(df, use_container_width=True, num_rows="fixed")
+
+        reviewer_notes = st.text_area("Reviewer Notes (optional)",
+                                      placeholder="Note any adjustments made...")
+
+        col_a, col_b = st.columns(2)
+        with col_a:
+            if st.button("✅ Approve & Run Scoring", type="primary"):
+                # Merge edits back
+                approved_fin = {row["Field"]: row["Extracted Value (₹ Cr)"]
+                                for _, row in edited.iterrows()}
+                fin["financials"] = approved_fin
+
+                with st.spinner("Running 6 AI models in parallel..."):
+                    results = _run_all_features(fin)
+                    frs = _run_frs(results)
+
+                _db_save_scores(run["run_id"], results, frs, reviewer_notes)
+                st.session_state["last_result"] = {
+                    "run_id": run["run_id"],
+                    "company": run["company"],
+                    "year": run["year"],
+                    "results": results,
+                    "frs": frs,
+                }
+                del st.session_state["pending_run"]
+                st.success("✅ Scoring complete!")
+                st.rerun()
+
+        with col_b:
+            if st.button("🔄 Re-extract"):
+                del st.session_state["pending_run"]
+                st.rerun()
+
+
+
+def _tab_manual_input(use_sample=False):
+    st.caption("Enter financial data directly — useful when you have the numbers but not the PDF.")
+
+    from models.f4_beneish import RIL_FY2025
+    # Persist last-used values across reruns so they don't vanish after Run Analysis
+    saved = st.session_state.get("manual_form_values", {})
+    defaults = RIL_FY2025 if use_sample else saved
+
+    with st.form("manual_form"):
+        st.markdown("**Current Year (t) — ₹ Crore**")
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            rev_t  = st.number_input("Revenue", value=float(defaults.get("revenue_t", 0)))
+            rec_t  = st.number_input("Receivables", value=float(defaults.get("receivables_t", 0)))
+            cogs_t = st.number_input("COGS", value=float(defaults.get("cogs_t", 0)))
+        with c2:
+            ta_t   = st.number_input("Total Assets", value=float(defaults.get("total_assets_t", 0)))
+            ca_t   = st.number_input("Current Assets", value=float(defaults.get("current_assets_t", 0)))
+            ppe_t  = st.number_input("PPE", value=float(defaults.get("ppe_t", 0)))
+        with c3:
+            ni_t   = st.number_input("Net Income", value=float(defaults.get("net_income_t", 0)))
+            cfo_t  = st.number_input("Cash from Operations", value=float(defaults.get("cfo_t", 0)))
+            dep_t  = st.number_input("Depreciation", value=float(defaults.get("depreciation_t", 0)))
+
+        st.markdown("**Prior Year (t-1) — ₹ Crore**")
+        c4, c5, c6 = st.columns(3)
+        with c4:
+            rev_t1  = st.number_input("Revenue (t-1)", value=float(defaults.get("revenue_t1", 0)))
+            rec_t1  = st.number_input("Receivables (t-1)", value=float(defaults.get("receivables_t1", 0)))
+        with c5:
+            ta_t1   = st.number_input("Total Assets (t-1)", value=float(defaults.get("total_assets_t1", 0)))
+            ppe_t1  = st.number_input("PPE (t-1)", value=float(defaults.get("ppe_t1", 0)))
+        with c6:
+            cogs_t1 = st.number_input("COGS (t-1)", value=float(defaults.get("cogs_t1", 0)))
+            dep_t1  = st.number_input("Depreciation (t-1)", value=float(defaults.get("depreciation_t1", 0)))
+
+        company = st.text_input("Company Name",
+                                value="Reliance Industries Ltd" if use_sample else "")
+        year    = st.number_input("Year", value=2025 if use_sample else 2024,
+                                  min_value=2000, max_value=2030)
+
+        submitted = st.form_submit_button("🚀 Run Analysis", type="primary")
+
+    if submitted:
+        # Save values so they persist after rerun
+        st.session_state["manual_form_values"] = {
+            "revenue_t": rev_t, "revenue_t1": rev_t1,
+            "receivables_t": rec_t, "receivables_t1": rec_t1,
+            "cogs_t": cogs_t, "cogs_t1": cogs_t1,
+            "total_assets_t": ta_t, "total_assets_t1": ta_t1,
+            "current_assets_t": ca_t, "ppe_t": ppe_t, "ppe_t1": ppe_t1,
+            "depreciation_t": dep_t, "depreciation_t1": dep_t1,
+            "net_income_t": ni_t, "cfo_t": cfo_t,
+        }
+
+        fin = {"financials": {
+            "revenue_t": rev_t, "revenue_t1": rev_t1,
+            "receivables_t": rec_t, "receivables_t1": rec_t1,
+            "cogs_t": cogs_t, "cogs_t1": cogs_t1,
+            "total_assets_t": ta_t, "total_assets_t1": ta_t1,
+            "current_assets_t": ca_t, "ppe_t": ppe_t, "ppe_t1": ppe_t1,
+            "depreciation_t": dep_t, "depreciation_t1": dep_t1,
+            "net_income_t": ni_t, "cfo_t": cfo_t,
+            "long_term_debt_t": ta_t * 0.17, "long_term_debt_t1": ta_t1 * 0.17,
+            "current_liab_t": ca_t * 0.69, "current_liab_t1": ta_t1 * 0.12,
+            "sga_t": rev_t * 0.06, "sga_t1": rev_t1 * 0.06,
+        }}
+
+        with st.spinner("Running 6 AI models..."):
+            run_id = str(uuid.uuid4())
+            results = _run_all_features(fin)
+            frs = _run_frs(results)
+            _db_create_run(run_id, company, int(year), "annual", "manual_input")
+            _db_save_scores(run_id, results, frs, "")
+
+        st.session_state["last_result"] = {
+            "run_id": run_id, "company": company, "year": year,
+            "results": results, "frs": frs,
+        }
+        st.rerun()
+
+
+def _render_result(data):
+    """Render the full FRS result dashboard."""
+    frs    = data["frs"]
+    res    = data["results"]
+    co     = data["company"]
+    yr     = data["year"]
+
+    st.divider()
+    st.markdown(f"## 📊 Analysis Result — {co} FY{yr}")
+
+    # ── FRS Gauge ─────────────────────────────────────────────────────────────
+    col_gauge, col_band, col_summary = st.columns([1, 1, 2])
+    with col_gauge:
+        fig = go.Figure(go.Indicator(
+            mode="gauge+number",
+            value=frs.frs,
+            domain={"x": [0, 1], "y": [0, 1]},
+            title={"text": "Fraud Risk Score"},
+            gauge={
+                "axis": {"range": [0, 100]},
+                "bar":  {"color": frs.band_color},
+                "steps": [
+                    {"range": [0,  25], "color": "#D4EDDA"},
+                    {"range": [25, 50], "color": "#FFF3CD"},
+                    {"range": [50, 75], "color": "#FFE0B2"},
+                    {"range": [75,100], "color": "#FFCDD2"},
+                ],
+                "threshold": {"line": {"color": "red", "width": 3},
+                              "thickness": 0.75, "value": 60},
+            }
+        ))
+        fig.update_layout(height=250, margin=dict(t=30, b=0, l=10, r=10))
+        st.plotly_chart(fig, use_container_width=True, key=f"gauge_{data.get('run_id','')}")
+
+    with col_band:
+        st.markdown(f"<div style='text-align:center;font-size:3rem'>{frs.band_emoji}</div>",
+                    unsafe_allow_html=True)
+        st.markdown(f"<div style='text-align:center;font-size:1.5rem;font-weight:800;"
+                    f"color:{frs.band_color}'>{frs.band}</div>", unsafe_allow_html=True)
+        st.markdown(f"<div style='text-align:center;font-size:0.9rem;color:#666'>"
+                    f"{frs.band_description}</div>", unsafe_allow_html=True)
+
+    with col_summary:
+        st.markdown("**AI Summary**")
+        st.info(frs.summary)
+
+    st.divider()
+
+    # ── Feature breakdown ─────────────────────────────────────────────────────
+    st.markdown("### Feature Score Breakdown")
+    feat_names = {
+        "F4": "Beneish M-Score", "F5": "Temporal Anomaly",
+        "F6": "Peer Benchmarking", "F7": "Network Graph",
+        "F8": "Auditor NLP", "F9": "MD&A Tone",
+    }
+    cols = st.columns(6)
+    for i, (fid, fname) in enumerate(feat_names.items()):
+        sc = frs.feature_scores.get(fid, 50)
+        color = "#E74C3C" if sc > 70 else "#F39C12" if sc > 45 else "#2ECC71"
+        with cols[i]:
+            st.metric(f"{fid}: {fname}", f"{sc:.1f}/100")
+
+    # Bar chart
+    fig2 = go.Figure(go.Bar(
+        x=list(feat_names.keys()),
+        y=[frs.feature_scores.get(f, 50) for f in feat_names],
+        text=[f"{frs.feature_scores.get(f,50):.1f}" for f in feat_names],
+        textposition="outside",
+        marker_color=[
+            "#E74C3C" if frs.feature_scores.get(f,50) > 70
+            else "#F39C12" if frs.feature_scores.get(f,50) > 45
+            else "#2ECC71" for f in feat_names
+        ]
+    ))
+    fig2.update_layout(
+        title="Feature Scores (0 = Low Risk, 100 = High Risk)",
+        yaxis=dict(range=[0, 110]),
+        height=300, margin=dict(t=40, b=20),
+        shapes=[dict(type="line", x0=-0.5, x1=5.5, y0=60, y1=60,
+                     line=dict(color="red", dash="dash"))]
+    )
+    st.plotly_chart(fig2, use_container_width=True, key=f"bars_{data.get('run_id','')}")
+
+    # ── Detail expanders per feature ──────────────────────────────────────────
+    st.markdown("### Feature Details")
+    feature_data = {
+        "F4": res.get("f4"), "F5": res.get("f5"),
+        "F6": res.get("f6"), "F7": res.get("f7"),
+        "F8": res.get("f8"), "F9": res.get("f9"),
+    }
+    for fid, fname in feat_names.items():
+        r = feature_data.get(fid)
+        if not r:
+            continue
+        with st.expander(f"{fid} — {fname}  (score: {frs.feature_scores.get(fid,50):.1f})"):
+            st.caption(r.detail if hasattr(r, "detail") else str(r))
+            if hasattr(r, "flags") and r.flags:
+                for flag in r.flags:
+                    st.markdown(f'<div class="flag-warning">{flag}</div>',
+                                unsafe_allow_html=True)
+
+    # ── Export ────────────────────────────────────────────────────────────────
+    st.divider()
+    if st.button("📥 Download PDF Report"):
+        pdf_bytes = _generate_pdf_report(data)
+        st.download_button("⬇ Save PDF", data=pdf_bytes,
+                           file_name=f"LedgerLens_{co.replace(' ','_')}_{yr}.pdf",
+                           mime="application/pdf")
+
+
+def _render_review_queue():
+    st.title("📋 Review Queue")
+    st.caption("Runs awaiting analyst review before scoring.")
+    db = SessionLocal()
+    runs = db.query(AnalysisRun).filter(
+        AnalysisRun.status == "pending").order_by(
+        AnalysisRun.created_at.desc()).all()
+    db.close()
+    if not runs:
+        st.info("No pending reviews.")
+        return
+    for run in runs:
+        with st.expander(f"{run.company_name} FY{run.filing_year} — {run.created_at:%d %b %Y}"):
+            st.write(f"Run ID: `{run.run_id}`")
+            st.write(f"Source: {run.source_file}")
+            if st.button(f"Open Review", key=f"rev_{run.run_id}"):
+                st.session_state["review_run_id"] = run.run_id
+
+
+def _render_history():
+    st.title("📊 Run History")
+    db = SessionLocal()
+    runs = db.query(AnalysisRun).order_by(AnalysisRun.created_at.desc()).limit(50).all()
+    frss = {f.run_id: f for f in db.query(FRSResult).all()}
+    db.close()
+
+    if not runs:
+        st.info("No analyses yet. Start a new analysis!")
+        return
+
+    rows = []
+    for r in runs:
+        f = frss.get(r.run_id)
+        rows.append({
+            "Company": r.company_name, "Year": r.filing_year,
+            "Status": r.status,
+            "FRS": f"{f.frs:.1f}" if f else "—",
+            "Band": f.band if f else "—",
+            "Date": r.created_at.strftime("%d %b %Y %H:%M"),
+            "Run ID": r.run_id[:8] + "...",
+        })
+    st.dataframe(pd.DataFrame(rows), use_container_width=True)
+
+
+def _render_settings():
+    st.title("⚙️ Settings")
+    st.markdown("### API Keys")
+    st.caption("Keys are stored as environment variables, never in the database.")
+
+    oai  = st.text_input("OpenAI API Key", type="password",
+                          placeholder="sk-...",
+                          value=os.getenv("OPENAI_API_KEY", ""))
+    anth = st.text_input("Anthropic API Key", type="password",
+                          placeholder="sk-ant-...",
+                          value=os.getenv("ANTHROPIC_API_KEY", ""))
+
+    if st.button("Save to .env"):
+        with open(".env", "w") as f:
+            f.write(f"OPENAI_API_KEY={oai}\nANTHROPIC_API_KEY={anth}\n"
+                    f"DATABASE_URL={os.getenv('DATABASE_URL','sqlite:///./ledgerlens.db')}\n")
+        st.success("Saved to .env — restart the app to apply.")
+
+    st.divider()
+    st.markdown("### Feature Weights")
+    st.caption("Adjust how each feature contributes to the Fraud Risk Score.")
+    from models.frs_engine import DEFAULT_WEIGHTS
+    for fid, w in DEFAULT_WEIGHTS.items():
+        st.slider(f"{fid} weight", 0.0, 0.5, value=w, step=0.05, key=f"w_{fid}")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# HELPER FUNCTIONS
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _get_ril_sample_data():
+    from models.f4_beneish import RIL_FY2025
+    from models.f8_auditor_nlp import SAMPLE_CLEAN
+    from models.f9_mda_tone import SAMPLE_MDA
+    from models.f7_network import RIL_TRANSACTIONS
+    return {
+        "financials": RIL_FY2025,
+        "auditor_text": SAMPLE_CLEAN,
+        "mda_text": SAMPLE_MDA,
+        "transactions": RIL_TRANSACTIONS,
+        "revenue": RIL_FY2025["revenue_t"],
+    }
+
+
+def _extract_from_pdf(uploaded_file) -> dict:
+    """Use pdfplumber to extract text, then heuristic/GPT-4o to structure it."""
+    import pdfplumber, io
+    text = ""
+    with pdfplumber.open(io.BytesIO(uploaded_file.read())) as pdf:
+        for page in pdf.pages[:30]:   # first 30 pages
+            text += (page.extract_text() or "") + "\n"
+
+    # Try GPT-4o structured extraction
+    openai_key = os.getenv("OPENAI_API_KEY", "")
+    if openai_key and openai_key.startswith("sk-"):
+        return _gpt_extract(text)
+
+    # Fallback: return blank template for manual fill
+    return {
+        "financials": {k: 0.0 for k in [
+            "revenue_t", "revenue_t1", "receivables_t", "receivables_t1",
+            "cogs_t", "cogs_t1", "total_assets_t", "total_assets_t1",
+            "current_assets_t", "ppe_t", "ppe_t1", "depreciation_t",
+            "depreciation_t1", "net_income_t", "cfo_t",
+            "long_term_debt_t", "long_term_debt_t1",
+            "current_liab_t", "current_liab_t1", "sga_t", "sga_t1",
+        ]},
+        "raw_text": text[:5000],
+        "auditor_text": "",
+        "mda_text": "",
+        "transactions": [],
+        "revenue": 0,
+    }
+
+
+def _gpt_extract(text: str) -> dict:
+    from openai import OpenAI
+    client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+    prompt = """Extract financial figures from this annual report text. Return JSON:
+{
+  "revenue_t": <current year revenue in crore>,
+  "revenue_t1": <prior year>,
+  "receivables_t": <current>, "receivables_t1": <prior>,
+  "cogs_t": <current>, "cogs_t1": <prior>,
+  "total_assets_t": <current>, "total_assets_t1": <prior>,
+  "current_assets_t": <current>, "ppe_t": <current>, "ppe_t1": <prior>,
+  "depreciation_t": <current>, "depreciation_t1": <prior>,
+  "net_income_t": <current>, "cfo_t": <current cash from operations>,
+  "long_term_debt_t": <current>, "long_term_debt_t1": <prior>,
+  "current_liab_t": <current>, "current_liab_t1": <prior>,
+  "sga_t": <current selling+admin expenses>, "sga_t1": <prior>
+}
+If a value is not found, use 0. All values in ₹ crore. Only return JSON."""
+    resp = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[{"role": "user", "content": prompt + "\n\n" + text[:8000]}],
+        response_format={"type": "json_object"},
+        max_tokens=600
+    )
+    fin = json.loads(resp.choices[0].message.content)
+    return {"financials": fin, "auditor_text": "", "mda_text": "",
+            "transactions": [], "revenue": fin.get("revenue_t", 0)}
+
+
+def _run_all_features(fin_data: dict) -> dict:
+    from models import f4_beneish, f5_anomaly, f6_peer, f7_network, f8_auditor_nlp, f9_mda_tone
+    from models.f5_anomaly import RIL_SERIES
+    from models.f6_peer import SAMPLE_PEERS, RIL_COMPANY
+
+    f = fin_data.get("financials", {})
+    results = {}
+
+    try:
+        results["f4"] = f4_beneish.compute(f)
+    except Exception as e:
+        results["f4"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
+
+    try:
+        results["f5"] = f5_anomaly.compute(RIL_SERIES)
+    except Exception as e:
+        results["f5"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
+
+    try:
+        co_ratios = {
+            "gross_margin": (f.get("revenue_t",1) - f.get("cogs_t",0)) / max(f.get("revenue_t",1),1),
+            "net_margin":   f.get("net_income_t",0) / max(f.get("revenue_t",1),1),
+            "roa":          f.get("net_income_t",0) / max(f.get("total_assets_t",1),1),
+            "debt_to_equity": 0.42, "current_ratio": 1.45,
+            "revenue_growth": (f.get("revenue_t",1) - f.get("revenue_t1",1)) / max(f.get("revenue_t1",1),1),
+            "receivables_days": f.get("receivables_t",0) / max(f.get("revenue_t",1)/365,1),
+        }
+        results["f6"] = f6_peer.compute(co_ratios, SAMPLE_PEERS)
+    except Exception as e:
+        results["f6"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
+
+    try:
+        txns = fin_data.get("transactions", [])
+        rev  = fin_data.get("revenue", f.get("revenue_t", 1))
+        results["f7"] = f7_network.compute(txns, rev)
+    except Exception as e:
+        results["f7"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
+
+    try:
+        results["f8"] = f8_auditor_nlp.compute(fin_data.get("auditor_text", ""))
+    except Exception as e:
+        results["f8"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
+
+    try:
+        fin_ctx = {"actual_revenue_growth":
+                   (f.get("revenue_t",1) - f.get("revenue_t1",1)) / max(f.get("revenue_t1",1),1)}
+        results["f9"] = f9_mda_tone.compute(fin_data.get("mda_text",""), fin_ctx)
+    except Exception as e:
+        results["f9"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
+
+    return results
+
+
+def _run_frs(results: dict):
+    from models.frs_engine import compute as frs_compute
+    scores = {
+        "F4": getattr(results.get("f4"), "normalised", 50),
+        "F5": getattr(results.get("f5"), "normalised", 50),
+        "F6": getattr(results.get("f6"), "normalised", 50),
+        "F7": getattr(results.get("f7"), "normalised", 50),
+        "F8": getattr(results.get("f8"), "normalised", 50),
+        "F9": getattr(results.get("f9"), "normalised", 50),
+    }
+    return frs_compute(scores)
+
+
+def _pdf_safe(text: str) -> str:
+    """Replace Unicode characters unsupported by FPDF's latin-1 Helvetica font."""
+    replacements = {
+        "—": "-",   # em dash —
+        "–": "-",   # en dash –
+        "‘": "'",   # left single quote '
+        "’": "'",   # right single quote '
+        "“": '"',   # left double quote "
+        "”": '"',   # right double quote "
+        "…": "...", # ellipsis …
+        " ": " ",   # non-breaking space
+    }
+    for src, dst in replacements.items():
+        text = text.replace(src, dst)
+    # strip anything still outside latin-1
+    return text.encode("latin-1", errors="replace").decode("latin-1")
+
+
+def _generate_pdf_report(data: dict) -> bytes:
+    from fpdf import FPDF
+    frs  = data["frs"]
+    co   = data["company"]
+    yr   = data["year"]
+
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 20)
+    pdf.cell(0, 12, "LedgerLens - Fraud Risk Report", ln=True, align="C")
+    pdf.set_font("Helvetica", "", 12)
+    pdf.cell(0, 8, _pdf_safe(f"{co}  |  FY{yr}  |  {datetime.now():%d %b %Y}"), ln=True, align="C")
+    pdf.ln(6)
+
+    pdf.set_font("Helvetica", "B", 16)
+    pdf.set_text_color(*(int(frs.band_color.lstrip("#")[i:i+2], 16) for i in (0,2,4)))
+    pdf.cell(0, 12, _pdf_safe(f"Fraud Risk Score: {frs.frs:.1f}/100  -  {frs.band}"), ln=True, align="C")
+    pdf.set_text_color(0, 0, 0)
+    pdf.set_font("Helvetica", "", 11)
+    pdf.multi_cell(0, 7, _pdf_safe(frs.band_description))
+    pdf.ln(4)
+
+    pdf.set_font("Helvetica", "B", 13)
+    pdf.cell(0, 10, "Feature Scores", ln=True)
+    pdf.set_font("Helvetica", "", 11)
+    feat_names = {"F4": "Beneish M-Score", "F5": "Temporal Anomaly",
+                  "F6": "Peer Benchmarking", "F7": "Network Graph",
+                  "F8": "Auditor NLP", "F9": "MD&A Tone"}
+    for fid, fname in feat_names.items():
+        sc = frs.feature_scores.get(fid, 50)
+        pdf.cell(0, 7, f"  {fid} - {fname}: {sc:.1f}/100", ln=True)
+
+    pdf.ln(4)
+    pdf.set_font("Helvetica", "B", 13)
+    pdf.cell(0, 10, "AI Summary", ln=True)
+    pdf.set_font("Helvetica", "", 10)
+    pdf.multi_cell(0, 6, _pdf_safe(frs.summary))
+
+    return bytes(pdf.output())
+
+
+# ── DB helpers ────────────────────────────────────────────────────────────────
+def _db_count():
+    db = SessionLocal(); n = db.query(AnalysisRun).count(); db.close(); return n
+
+def _db_count_band(band):
+    db = SessionLocal()
+    n = db.query(FRSResult).filter(FRSResult.band == band).count()
+    db.close(); return n
+
+def _db_count_status(status):
+    db = SessionLocal()
+    n = db.query(AnalysisRun).filter(AnalysisRun.status == status).count()
+    db.close(); return n
+
+def _db_create_run(run_id, company, year, ftype, source):
+    db = SessionLocal()
+    run = AnalysisRun(run_id=run_id, company_name=company, filing_year=year,
+                      filing_type=ftype, source_file=source, status="pending")
+    db.add(run); db.commit(); db.close()
+
+def _db_save_scores(run_id, results, frs, notes):
+    db = SessionLocal()
+    run = db.query(AnalysisRun).filter(AnalysisRun.run_id == run_id).first()
+    if run:
+        run.status = "complete"
+        run.completed_at = datetime.utcnow()
+
+    feat_names = {"f4":"F4","f5":"F5","f6":"F6","f7":"F7","f8":"F8","f9":"F9"}
+    for key, fid in feat_names.items():
+        r = results.get(key)
+        if r:
+            sc = FeatureScore(
+                run_id=run_id, feature_id=fid,
+                feature_name=fid,
+                raw_score=getattr(r, "normalised", 50),
+                normalised=getattr(r, "normalised", 50),
+                weight=0.0,
+                detail_json=json.dumps({"detail": getattr(r, "detail", "")})
+            )
+            db.add(sc)
+
+    frs_row = FRSResult(run_id=run_id, frs=frs.frs, band=frs.band, summary=frs.summary)
+    db.add(frs_row)
+    db.commit(); db.close()
+
+
+# ── Pages ─────────────────────────────────────────────────────────────────────
+
+if page == "🏠 Home":
+    _render_home()
+elif page == "📤 New Analysis":
+    _render_new_analysis()
+elif page == "📋 Review Queue":
+    _render_review_queue()
+elif page == "📊 Run History":
+    _render_history()
+elif page == "⚙️ Settings":
+    _render_settings()

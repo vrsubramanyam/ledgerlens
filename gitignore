@@ -1,0 +1,67 @@
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+*.egg
+
+# ── Virtual environment ───────────────────────────────────────────────────────
+.venv/
+venv/
+env/
+ENV/
+
+# ── Environment / secrets ─────────────────────────────────────────────────────
+.env
+.env.*
+!.env.example
+
+# ── Streamlit ─────────────────────────────────────────────────────────────────
+.streamlit/secrets.toml
+
+# ── Database (SQLite dev DB) ──────────────────────────────────────────────────
+*.db
+*.sqlite
+*.sqlite3
+
+# ── PDF / temp output files ───────────────────────────────────────────────────
+*.pdf
+temp_*/
+tmp_*/
+
+# ── Uploaded PDFs / user data ────────────────────────────────────────────────
+uploads/
+data/uploads/
+
+# ── Logs ──────────────────────────────────────────────────────────────────────
+*.log
+logs/
+
+# ── OS junk ───────────────────────────────────────────────────────────────────
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ── IDE ───────────────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+*.suo
+*.user
+
+# ── Jupyter ───────────────────────────────────────────────────────────────────
+.ipynb_checkpoints/
+*.ipynb
+
+# ── ML model cache (HuggingFace / torch) ─────────────────────────────────────
+.cache/
+models/
+*.pt
+*.pth
+*.bin
+*.safetensors
+
+# ── Node (if any frontend tooling added later) ────────────────────────────────
+node_modules/
