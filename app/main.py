@@ -60,6 +60,44 @@ with st.sidebar:
         "⚙️ Settings",
     ])
     st.divider()
+
+    # ── Data Source Selector ───────────────────────────────────────────────────
+    st.markdown("#### ⚙️ Data Source")
+    data_source = st.radio(
+        "Financial data from:",
+        ["Auto", "yFinance", "NSE Direct", "BSE Direct", "SEBI", "GPT-4o only"],
+        index=0,
+        help=(
+            "Auto: tries yFinance first, falls back to GPT-4o\n"
+            "yFinance: Yahoo Finance — real data, no key needed\n"
+            "NSE Direct: NSE India API metadata + GPT-4o\n"
+            "BSE Direct: BSE India API metadata + GPT-4o\n"
+            "SEBI: data.sebi.gov.in datasets + GPT-4o\n"
+            "GPT-4o only: OpenAI knowledge base (always works)"
+        )
+    )
+    st.session_state["data_source"] = data_source
+
+    # Show status of selected source
+    _src_icons = {
+        "Auto": "🔄 Tries all sources",
+        "yFinance": "📈 Real data, free",
+        "NSE Direct": "🏦 NSE metadata",
+        "BSE Direct": "🏦 BSE metadata",
+        "SEBI": "🏛️ SEBI datasets",
+        "GPT-4o only": "🤖 AI knowledge base",
+    }
+    st.caption(_src_icons.get(data_source, ""))
+
+    # yFinance install check
+    if data_source in ("Auto", "yFinance"):
+        try:
+            import yfinance  # noqa: F401
+            st.caption("✅ yfinance installed")
+        except ImportError:
+            st.warning("⚠️ Run: `pip install yfinance`")
+
+    st.divider()
     st.caption("IIT Kanpur · AIPL Programme")
     st.caption("Team: LedgerLens Finance 2")
 
@@ -306,10 +344,13 @@ def _tab_manual_input(use_sample=False):
         st.rerun()
 
 
-def _render_saved_agent_logs():
-    """Always render any saved agent logs from session state (survives tab switches)."""
+def _render_saved_agent_logs(suppress_key=None):
+    """Always render any saved agent logs from session state (survives tab switches).
+    suppress_key: skip rendering this key (it's currently running live below)."""
     log_keys = [k for k in st.session_state if k.startswith("agent_log_")]
     for log_key in sorted(log_keys):
+        if log_key == suppress_key:
+            continue  # skip — this run is showing live progress below
         saved_log = st.session_state.get(log_key, [])
         if saved_log:
             # Extract company/year from key name: "agent_log_TCS_2025"
@@ -341,8 +382,148 @@ def _tab_agent_mode():
         st.info("💡 The agent will search **Screener.in**, **BSE India**, and **NSE India** for financial filings, then run all F4–F9 models automatically.")
         submitted = st.form_submit_button("🚀 Run Agent Pipeline", type="primary")
 
+    if submitted and company:
+        # ── Clear ALL stale state from any previous run ────────────────────────
+        st.session_state.pop("last_result", None)
+        st.session_state.pop("hitl_pending_gate", None)
+        st.session_state.pop("hitl_rejected", None)
+        st.session_state.pop("hitl_approved_state", None)
+        st.session_state.pop("_hitl_complete_state", None)
+        # Remove old logs for this company/year so they don't prepend to new run
+        log_key = f"agent_log_{company}_{year}"
+        st.session_state.pop(log_key, None)
+        # Store which company is currently running so we can suppress old logs
+        st.session_state["_agent_running"] = log_key
+
     # ── Always show saved logs (survives tab switches and reruns) ─────────────
-    _render_saved_agent_logs()
+    # But suppress the log for a run that just started (it's shown live below)
+    _render_saved_agent_logs(suppress_key=st.session_state.get("_agent_running"))
+
+    # ── Stage 2: Analyst approves/rejects pending HITL gate ──────────────────
+    pending_gate = st.session_state.get("hitl_pending_gate")
+    if pending_gate and not submitted:
+        company  = pending_gate["company"]
+        year     = pending_gate["year"]
+        gate     = pending_gate["gate"]
+        state_s1 = pending_gate["state_s1"]
+        log_key  = f"agent_log_{company}_{year}"
+
+        st.markdown("---")
+        st.markdown(f"#### 🔵 HITL Gate {gate['gate_num']}: {gate['name']} — Analyst Review Required")
+
+        # Show what triggered this gate
+        frs   = state_s1.frs_result.frs if state_s1.frs_result else 0
+        band  = state_s1.frs_result.band if state_s1.frs_result else "Unknown"
+        fscore = state_s1.frs_result.feature_scores if state_s1.frs_result else {}
+
+        col_info, col_score = st.columns([2, 1])
+        with col_info:
+            st.warning(f"⚠️ **{gate['description']}**")
+            st.caption("The pipeline has paused. Review the scores below before approving.")
+        with col_score:
+            band_color = {"Low": "🟢", "Medium": "🟡", "High": "🟠", "Critical": "🔴"}.get(band, "⚪")
+            st.metric("FRS Score", f"{frs:.1f}", delta=f"{band_color} {band}")
+
+        # Show individual model scores
+        if fscore:
+            st.markdown("**Model Scores (F4–F9):**")
+            score_cols = st.columns(6)
+            model_names = {
+                "F4": "Beneish", "F5": "Anomaly", "F6": "Peer",
+                "F7": "Network", "F8": "Auditor", "F9": "MD&A"
+            }
+            for i, (fid, sc) in enumerate(sorted(fscore.items())):
+                with score_cols[i]:
+                    color = "🔴" if sc > 70 else "🟠" if sc > 55 else "🟢"
+                    st.metric(f"{color} {model_names.get(fid, fid)}", f"{sc:.1f}")
+
+        # Analyst note
+        analyst_note = st.text_area(
+            "Analyst note (optional):",
+            placeholder="Reason for approval or rejection...",
+            key="hitl_analyst_note",
+            height=80,
+        )
+
+        col_a, col_r = st.columns(2)
+        with col_a:
+            if st.button("✅ Approve — Continue to Report", type="primary", key="hitl_approve"):
+                # Record approval and proceed to Stage 2
+                state_s1.gate_approvals[gate["id"]] = True
+                existing_log = st.session_state.get(log_key, [])
+                existing_log.append(f"✅ Gate {gate['id']} approved by analyst. Note: {analyst_note or 'None'}")
+                st.session_state[log_key] = existing_log
+                st.session_state["hitl_approved_state"] = state_s1
+                st.session_state.pop("hitl_pending_gate", None)
+                st.rerun()
+        with col_r:
+            if st.button("❌ Reject — Stop Pipeline", key="hitl_reject"):
+                state_s1.gate_approvals[gate["id"]] = False
+                existing_log = st.session_state.get(log_key, [])
+                existing_log.append(f"⛔ Gate {gate['id']} REJECTED by analyst. Note: {analyst_note or 'None'}")
+                st.session_state[log_key] = existing_log
+                st.session_state.pop("hitl_pending_gate", None)
+                st.session_state.pop("hitl_approved_state", None)
+                st.session_state["hitl_rejected"] = {
+                    "company": company, "year": year, "gate": gate["id"], "frs": frs
+                }
+                st.rerun()
+
+    # ── Show rejection notice ─────────────────────────────────────────────────
+    rejected_info = st.session_state.get("hitl_rejected")
+    if rejected_info and not submitted:
+        st.error(
+            f"⛔ Analysis for **{rejected_info['company']} FY{rejected_info['year']}** "
+            f"was stopped at Gate {rejected_info['gate']} by the analyst. "
+            f"FRS was {rejected_info['frs']:.1f}. No report generated."
+        )
+
+    # ── Stage 2: Post-approval — run Explain + Report ────────────────────────
+    approved_state = st.session_state.pop("hitl_approved_state", None)
+    if approved_state and not submitted:
+        company = approved_state.company
+        year    = approved_state.year
+        log_key = f"agent_log_{company}_{year}"
+
+        st.markdown("---")
+        st.markdown("#### ⚙️ Resuming Pipeline — Generating Report...")
+        status_box2 = st.empty()
+        log_lines2  = list(st.session_state.get(log_key, []))
+
+        def update_status2(msg):
+            log_lines2.append(msg)
+            status_box2.markdown("\n\n".join(log_lines2[-20:]))
+            st.session_state[log_key] = list(log_lines2)
+
+        with st.spinner("Running ExplainerAgent + ReportAgent..."):
+            try:
+                from agents.explainer import run_explainer
+                frs_score   = approved_state.frs_result.frs
+                band        = approved_state.frs_result.band
+                feature_scores = approved_state.frs_result.feature_scores
+                update_status2("🤖 **ExplainerAgent** — computing SHAP values and generating narrative...")
+                approved_state.explanation = run_explainer(
+                    company=company, year=year,
+                    frs_score=frs_score, band=band,
+                    feature_scores=feature_scores,
+                    status_callback=update_status2,
+                )
+                update_status2("✅ **ExplainerAgent** complete")
+                # G5 auto-approve
+                approved_state.gate_approvals["G5"] = True
+                update_status2("✅ Gate G5 auto-approved")
+                update_status2("🤖 **ReportAgent** — assembling final report...")
+                approved_state.report_ready = True
+                update_status2(f"✅ **Pipeline complete** — {company} FY{year} analysis ready")
+            except Exception as e:
+                st.error(f"Stage 2 error: {e}")
+                return
+
+        status_box2.empty()
+        st.session_state.pop("_agent_running", None)
+        # Store result for dashboard rendering below
+        st.session_state["_hitl_complete_state"] = approved_state
+        st.rerun()
 
     if submitted and company:
         st.markdown("---")
@@ -359,62 +540,51 @@ def _tab_agent_mode():
             # Save to session state so log persists after pipeline completes
             st.session_state[log_key] = list(log_lines)
 
-        # ── HITL Gate handler ──────────────────────────────────────────────────
-        gate_containers = {}
-
-        def handle_gate(gate):
-            """Show HITL gate in Streamlit and wait for approval."""
-            gid = gate["id"]
-            with st.expander(f"🔵 HITL Gate {gate['gate_num']}: {gate['name']}", expanded=True):
-                st.warning(gate["description"])
-
-                # Show extracted financials for G1
-                if gid == "G1" and gate.get("financials"):
-                    fin = gate["financials"]
-                    cols = st.columns(3)
-                    display = {
-                        "Revenue (t)": fin.get("revenue_t", 0),
-                        "Total Assets (t)": fin.get("total_assets_t", 0),
-                        "Net Income (t)": fin.get("net_income_t", 0),
-                        "Receivables (t)": fin.get("receivables_t", 0),
-                        "Cash from Ops": fin.get("cfo_t", 0),
-                        "Depreciation": fin.get("depreciation_t", 0),
-                    }
-                    for i, (k, v) in enumerate(display.items()):
-                        with cols[i % 3]:
-                            st.metric(k, f"₹{v:,.1f} Cr")
-
-                col_a, col_r = st.columns(2)
-                with col_a:
-                    approved = st.button(f"✅ Approve & Continue", key=f"approve_{gid}")
-                with col_r:
-                    rejected = st.button(f"❌ Reject & Stop", key=f"reject_{gid}")
-
-                if approved:
-                    return True
-                if rejected:
-                    return False
-                # Default auto-approve so pipeline continues on first render
-                return True
-
-        # ── Run pipeline ───────────────────────────────────────────────────────
+        # ── Run pipeline (Stage 1: Extract + Score; G1/G5 auto, G2/G3/G4 pause) ─
         with st.spinner("Agent pipeline running..."):
             try:
                 from agents.pipeline import run_pipeline
+                _hitl_gate_triggered = {}
+
+                def _stage1_gate_callback(gate):
+                    """Auto-approve G1/G5; pause pipeline at G2/G3/G4."""
+                    gid = gate["id"]
+                    if gid in ("G1", "G5"):
+                        update_status(f"✅ Gate {gid} auto-approved")
+                        return True
+                    # G2/G3/G4 — store gate + partial state, signal pipeline to stop
+                    _hitl_gate_triggered["gate"] = gate
+                    return False   # returning False stops the pipeline here
+
                 state = run_pipeline(
                     company=company,
                     year=int(year),
                     status_callback=update_status,
-                    gate_callback=None,  # auto-approve; gates shown in UI above
+                    gate_callback=_stage1_gate_callback,
+                    data_source=st.session_state.get("data_source", "Auto"),
                 )
             except Exception as e:
                 st.error(f"Pipeline error: {e}")
                 return
 
-        # Clear live status box — the persistent log is shown by _render_saved_agent_logs()
         status_box.empty()
 
-        # ── Show HITL Gates ────────────────────────────────────────────────────
+        # ── If a G2/G3/G4 gate fired, pause and ask analyst ──────────────────
+        if _hitl_gate_triggered.get("gate"):
+            gate = _hitl_gate_triggered["gate"]
+            update_status(f"⏸️ Pipeline paused at Gate {gate['id']}: {gate['name']} — awaiting analyst approval")
+            st.session_state["hitl_pending_gate"] = {
+                "company": company, "year": year,
+                "gate": gate, "state_s1": state,
+            }
+            st.session_state.pop("hitl_rejected", None)
+            st.session_state.pop("_agent_running", None)
+            st.rerun()
+
+        # No HITL gate fired — pipeline ran fully, continue to dashboard
+        st.session_state.pop("_agent_running", None)
+
+        # ── Show HITL Gates (summary) ─────────────────────────────────────────
         if state.gates:
             st.markdown("#### 🔵 Human-in-the-Loop Review Gates")
             for gate in state.gates:
@@ -465,6 +635,11 @@ def _tab_agent_mode():
         _db_save_scores(run_id, state.feature_results, state.frs_result,
                         state.explanation.get("narrative", "") if state.explanation else "")
 
+        # Clear QA chat history from previous company before storing new result
+        old_result = st.session_state.get("last_result")
+        if old_result and old_result.get("run_id"):
+            st.session_state.pop(f"qa_history_{old_result['run_id']}", None)
+
         st.session_state["last_result"] = {
             "run_id": run_id,
             "company": company,
@@ -473,6 +648,38 @@ def _tab_agent_mode():
             "frs": state.frs_result,
             "explanation": state.explanation,
             "data_source": state.data_source,
+        }
+        st.rerun()
+
+    # ── Render dashboard after HITL Stage 2 completes ────────────────────────
+    hitl_state = st.session_state.pop("_hitl_complete_state", None)
+    if hitl_state and hitl_state.frs_result:
+        company = hitl_state.company
+        year    = hitl_state.year
+        state   = hitl_state
+
+        # Show gate summary
+        st.markdown("#### 🔵 Human-in-the-Loop Review Gates")
+        for gate in state.gates:
+            gid = gate["id"]
+            approved = state.gate_approvals.get(gid, True)
+            status_icon = "✅" if approved else "❌"
+            label = "Analyst Approved" if approved else "Analyst Rejected"
+            with st.expander(f"{status_icon} Gate {gate['gate_num']}: {gate['name']} — {label}", expanded=False):
+                st.write(gate["description"])
+
+        # Save to DB and render dashboard
+        run_id = str(uuid.uuid4())
+        _db_create_run(run_id, company, int(year), "annual", "agent_pipeline_hitl")
+        _db_save_scores(run_id, state.feature_results, state.frs_result,
+                        state.explanation.get("narrative", "") if state.explanation else "")
+        old_result = st.session_state.get("last_result")
+        if old_result and old_result.get("run_id"):
+            st.session_state.pop(f"qa_history_{old_result['run_id']}", None)
+        st.session_state["last_result"] = {
+            "run_id": run_id, "company": company, "year": year,
+            "results": state.feature_results, "frs": state.frs_result,
+            "explanation": state.explanation, "data_source": state.data_source,
         }
         st.rerun()
 
@@ -538,9 +745,9 @@ def _render_result(data):
     cols = st.columns(6)
     for i, (fid, fname) in enumerate(feat_names.items()):
         sc = frs.feature_scores.get(fid, 50)
-        color = "#E74C3C" if sc > 70 else "#F39C12" if sc > 45 else "#2ECC71"
         with cols[i]:
-            st.metric(f"{fid}: {fname}", f"{sc:.1f}/100")
+            # Put score as value, label as short name to avoid truncation
+            st.metric(label=f"{fid}: {fname}", value=f"{sc:.1f}", help="Score out of 100 (higher = more risk)")
 
     # Bar chart
     fig2 = go.Figure(go.Bar(

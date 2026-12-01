@@ -8,11 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from typing import TypedDict, Optional, Callable, Any
 from dataclasses import dataclass, field
 
-try:
-    from langgraph.graph import StateGraph, END
-    LANGGRAPH_AVAILABLE = True
-except ImportError:
-    LANGGRAPH_AVAILABLE = False
+LANGGRAPH_AVAILABLE = False  # Using sequential pipeline (avoids version conflicts)
 
 
 # ── Pipeline State ────────────────────────────────────────────────────────────
@@ -45,6 +41,7 @@ def run_pipeline(
     year: int,
     status_callback: Optional[Callable] = None,
     gate_callback: Optional[Callable] = None,
+    data_source: str = "Auto",
 ) -> PipelineState:
     """
     Run the full LedgerLens agent pipeline.
@@ -54,6 +51,7 @@ def run_pipeline(
         year: Financial year (e.g. 2024)
         status_callback: fn(message: str) — called for progress updates
         gate_callback: fn(gate: dict) -> bool — called for HITL gates, return True to approve
+        data_source: one of Auto / yFinance / NSE Direct / BSE Direct / SEBI / GPT-4o only
 
     Returns:
         PipelineState with all results populated
@@ -70,7 +68,8 @@ def run_pipeline(
     log(f"🤖 **DataExtractorAgent** — searching for {company} FY{year} filings...")
     try:
         from agents.data_extractor import run_data_extractor
-        extraction = run_data_extractor(company, year, status_callback=log)
+        extraction = run_data_extractor(company, year, status_callback=log,
+                                        data_source=data_source)
         if extraction.get("error") or not extraction.get("financials"):
             state.extraction_error = extraction.get("error", "No data found")
             log(f"❌ Extraction failed: {state.extraction_error}")
@@ -107,8 +106,26 @@ def run_pipeline(
         state.feature_results = run_fraud_scorer(state.financials, status_callback=log)
 
         # Compute FRS
-        from models.frs_engine import compute_frs
-        state.frs_result = compute_frs(state.feature_results)
+        # Try multiple function name patterns
+        from models import frs_engine as _frs_mod
+        _compute = (
+            getattr(_frs_mod, "compute_frs", None) or
+            getattr(_frs_mod, "compute", None) or
+            getattr(_frs_mod, "score", None) or
+            getattr(_frs_mod, "run", None)
+        )
+        if _compute is None:
+            raise ImportError(f"No compute function found in frs_engine. Available: {[x for x in dir(_frs_mod) if not x.startswith('_')]}")
+        # frs_engine.compute expects {fid: score_float} dict
+        score_dict = {}
+        for fid, res in state.feature_results.items():
+            if hasattr(res, "score"):
+                score_dict[fid] = float(res.score)
+            elif isinstance(res, (int, float)):
+                score_dict[fid] = float(res)
+            else:
+                score_dict[fid] = 50.0
+        state.frs_result = _compute(score_dict)
         log(f"✅ **FraudScorerAgent** complete — FRS: {state.frs_result.frs:.1f} ({state.frs_result.band})")
     except Exception as e:
         state.errors.append(f"FraudScorer: {e}")

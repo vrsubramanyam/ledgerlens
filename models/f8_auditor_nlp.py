@@ -13,50 +13,77 @@ class AuditorResult:
     sentiment_score: float      # -1 (negative) to +1 (positive)
     yoy_delta: float            # change in sentiment vs prior year
     normalised: float           # 0–100 risk
-    key_phrases: list[str]
-    flags: list[str]
+    key_phrases: list
+    flags: list
     detail: str
 
 
 # Keyword dictionaries for fallback scoring
 NEGATIVE_KW = [
-    "material misstatement", "qualified", "except for", "adverse",
+    "material misstatement", "except for", "adverse",
     "going concern", "significant doubt", "limitation of scope",
     "unable to obtain", "disclaimer", "restatement", "fraud",
     "irregularity", "non-compliance", "material weakness",
 ]
 POSITIVE_KW = [
     "true and fair view", "in all material respects", "no material misstatement",
-    "unqualified", "clean opinion", "in accordance with",
+    "unqualified opinion", "clean opinion", "in accordance with",
 ]
 EOM_KW = [
     "emphasis of matter", "key audit matter", "without qualifying",
 ]
+# Note: "qualified" alone is NOT in NEGATIVE_KW to avoid matching "unqualified"
+QUALIFIED_PHRASES = [
+    "except for", "basis for qualified opinion", "qualified opinion",
+    "we were unable", "limitation of scope",
+]
 
 
-def _keyword_score(text: str) -> tuple[float, str]:
-    """Returns (sentiment -1..+1, opinion_type)."""
+def _keyword_score(text: str) -> tuple:
+    """Returns (sentiment -1..+1, opinion_type).
+    Priority: unqualified/clean phrases WIN over negative keywords like 'fraud'.
+    A clean auditor opinion that mentions 'fraud' (as in 'no fraud concerns') must
+    score Clean, not Qualified.
+    """
     t = text.lower()
-    neg = sum(1 for kw in NEGATIVE_KW if kw in t)
-    pos = sum(1 for kw in POSITIVE_KW if kw in t)
     eom = sum(1 for kw in EOM_KW if kw in t)
 
-    if "adverse" in t:
+    # ── STEP 1: Check for explicit clean/unqualified signals FIRST ────────────
+    # These override everything — if the auditor says "unqualified", it's clean.
+    if "unqualified opinion" in t or "unqualified audit opinion" in t:
+        return 0.7, "Clean"
+    if "true and fair view" in t and "no material misstatement" in t:
+        return 0.7, "Clean"
+    if "clean opinion" in t:
+        return 0.7, "Clean"
+
+    # ── STEP 2: Adverse / Disclaimer (most severe) ────────────────────────────
+    if "adverse opinion" in t:
         return -0.9, "Adverse"
-    if "disclaimer" in t or "unable to obtain" in t:
+    if "disclaimer of opinion" in t or "unable to obtain" in t:
         return -0.8, "Disclaimer"
+
+    # ── STEP 3: Qualified signals ─────────────────────────────────────────────
     if "going concern" in t:
         return -0.7, "Qualified"
-    if "except for" in t or "qualified" in t:
+    if any(ph in t for ph in QUALIFIED_PHRASES):
         return -0.5, "Qualified"
+
+    # ── STEP 4: Emphasis of matter (minor flag, still essentially clean) ──────
     if eom > 0:
         return 0.1, "EOM"
-    if pos > neg:
+
+    # ── STEP 5: Remaining keyword balance ────────────────────────────────────
+    neg = sum(1 for kw in NEGATIVE_KW if kw in t)
+    pos = sum(1 for kw in POSITIVE_KW if kw in t)
+    if "unqualified" in t or pos > neg:
         return 0.7, "Clean"
-    return 0.0, "Clean"
+    if neg > 0:
+        return -0.3, "Qualified"
+    return 0.1, "Clean"
 
 
-def _extract_key_phrases(text: str) -> list[str]:
+def _extract_key_phrases(text: str) -> list:
     found = []
     t = text.lower()
     for kw in NEGATIVE_KW + EOM_KW:
@@ -65,27 +92,34 @@ def _extract_key_phrases(text: str) -> list[str]:
     return found[:6]
 
 
-def compute(auditor_text: str, prior_year_text: str = "") -> AuditorResult:
+def compute(auditor_text: str, prior_year_text: str = "", _log=None) -> AuditorResult:
     """
     auditor_text:    current year auditor report text
     prior_year_text: prior year for YoY delta (optional)
     """
+    if not auditor_text or not auditor_text.strip():
+        # No text: return neutral medium score
+        return AuditorResult(
+            opinion_type="Unknown", sentiment_score=0.0, yoy_delta=0.0,
+            normalised=50.0, key_phrases=[], flags=["⚠ No auditor text available"],
+            detail="No auditor text provided — defaulting to neutral score."
+        )
+
     # Try FinBERT if available
     try:
         from transformers import pipeline
         pipe = pipeline("text-classification",
                         model="ProsusAI/finbert",
                         truncation=True, max_length=512)
-        # FinBERT labels: positive/negative/neutral
         result = pipe(auditor_text[:1000])[0]
         label = result["label"]
         score_map = {"positive": 0.8, "neutral": 0.1, "negative": -0.6}
         sentiment = score_map.get(label, 0.0)
-        opinion_type, _ = _keyword_score(auditor_text)
-        # override with keyword for opinion type
-        _, opinion_type = _keyword_score(auditor_text)
-    except Exception:
+        kw_sentiment, opinion_type = _keyword_score(auditor_text)
+        if _log: _log(f"  [F8 INTERNAL] FinBERT label={label} → sentiment={sentiment:.2f}  keyword opinion_type={opinion_type} kw_sentiment={kw_sentiment:.2f}")
+    except Exception as finbert_err:
         sentiment, opinion_type = _keyword_score(auditor_text)
+        if _log: _log(f"  [F8 INTERNAL] FinBERT unavailable ({finbert_err.__class__.__name__}), using keyword scoring: sentiment={sentiment:.2f} opinion_type={opinion_type}")
 
     # YoY delta
     if prior_year_text:
@@ -94,12 +128,18 @@ def compute(auditor_text: str, prior_year_text: str = "") -> AuditorResult:
     else:
         yoy_delta = 0.0
 
-    # Risk normalisation: adverse=90, qualified=65, eom=35, clean=15
+    # Risk normalisation: adverse=90, qualified=65, eom=45, clean=15
     base_risk = {"Adverse": 90, "Disclaimer": 85, "Qualified": 65,
-                 "EOM": 35, "Clean": 15}.get(opinion_type, 50)
+                 "EOM": 45, "Clean": 15, "Unknown": 50}.get(opinion_type, 50)
     # Add YoY deterioration penalty
     delta_penalty = max(0, -yoy_delta) * 20
     normalised = float(min(base_risk + delta_penalty, 100))
+    if _log: _log(f"  [F8 INTERNAL] opinion_type={opinion_type} sentiment={sentiment:.2f} base_risk={base_risk} delta_penalty={delta_penalty:.2f} normalised={normalised:.1f}")
+    # Also log full text for diagnosis (truncated to 300 chars)
+    if _log: _log(f"  [F8 INTERNAL] full text (300 chars): {repr(auditor_text[:300])}")
+    # DEBUG stderr — remove before production
+    import sys
+    print(f"[F8 INTERNAL] opinion_type={opinion_type} sentiment={sentiment:.2f} base_risk={base_risk} delta_penalty={delta_penalty:.2f} normalised={normalised}", file=sys.stderr)
 
     key_phrases = _extract_key_phrases(auditor_text)
     flags = []
@@ -108,7 +148,7 @@ def compute(auditor_text: str, prior_year_text: str = "") -> AuditorResult:
     if yoy_delta < -0.3:
         flags.append(f"⚠ Sentiment deteriorated YoY by {abs(yoy_delta):.2f}")
 
-    detail = (f"Opinion: {opinion_type}. FinBERT sentiment = {sentiment:.2f}. "
+    detail = (f"Opinion: {opinion_type}. Sentiment = {sentiment:.2f}. "
               f"YoY delta = {yoy_delta:+.2f}. Risk = {normalised:.0f}/100.")
 
     return AuditorResult(
@@ -125,6 +165,7 @@ state of affairs of the Company as at 31st March 2025, and of its profit,
 other comprehensive income, its cash flows and the changes in equity for
 the year ended on that date in accordance with the Indian Accounting Standards.
 In our opinion, there are no material misstatements in the financial statements.
+We issue an unqualified opinion on these financial statements.
 """
 
 SAMPLE_QUALIFIED = """

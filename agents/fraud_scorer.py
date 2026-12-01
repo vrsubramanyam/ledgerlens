@@ -40,22 +40,31 @@ def _build_time_series(fin: dict) -> list:
     Convert 3-year financials dict into the time-series format F5 expects.
     Returns a list of annual dicts ordered oldest→newest: [t-2, t-1, t]
     """
-    def yr(suffix):
-        return {
-            "revenue":       fin.get(f"revenue_{suffix}", 0),
-            "total_assets":  fin.get(f"total_assets_{suffix}", 0),
-            "net_income":    fin.get(f"net_income_{suffix}", 0),
-            "receivables":   fin.get(f"receivables_{suffix}", 0),
-            "cfo":           fin.get(f"cfo_{suffix}", 0),
-            "cogs":          fin.get(f"cogs_{suffix}", 0),
-            "current_assets":fin.get(f"current_assets_{suffix}", 0),
-            "ppe":           fin.get(f"ppe_{suffix}", 0),
-            "depreciation":  fin.get(f"depreciation_{suffix}", 0),
-            "long_term_debt":fin.get(f"long_term_debt_{suffix}", 0),
-            "current_liab":  fin.get(f"current_liab_{suffix}", 0),
-            "sga":           fin.get(f"sga_{suffix}", 0),
+    def yr(suffix, prev_suffix=None):
+        d = {
+            "revenue":        fin.get(f"revenue_{suffix}", 0),
+            "total_assets":   fin.get(f"total_assets_{suffix}", 0),
+            "net_income":     fin.get(f"net_income_{suffix}", 0),
+            "receivables":    fin.get(f"receivables_{suffix}", 0),
+            "cfo":            fin.get(f"cfo_{suffix}", 0),
+            "cogs":           fin.get(f"cogs_{suffix}", 0),
+            "current_assets": fin.get(f"current_assets_{suffix}", 0),
+            "ppe":            fin.get(f"ppe_{suffix}", 0),
+            "depreciation":   fin.get(f"depreciation_{suffix}", 0),
+            "long_term_debt": fin.get(f"long_term_debt_{suffix}", 0),
+            "current_liab":   fin.get(f"current_liab_{suffix}", 0),
+            "sga":            fin.get(f"sga_{suffix}", 0),
+            # F5 needs equity and total_debt too
+            "equity":         max(fin.get(f"total_assets_{suffix}", 0) - fin.get(f"long_term_debt_{suffix}", 0) - fin.get(f"current_liab_{suffix}", 0), 1),
+            "total_debt":     fin.get(f"long_term_debt_{suffix}", 0) + fin.get(f"current_liab_{suffix}", 0),
         }
-    return [yr("t2"), yr("t1"), yr("t")]
+        # revenue_prev: required by F5 for revenue_growth calculation
+        if prev_suffix:
+            d["revenue_prev"] = fin.get(f"revenue_{prev_suffix}", d["revenue"])
+        else:
+            d["revenue_prev"] = d["revenue"]  # t2 has no prior — assume flat
+        return d
+    return [yr("t2", None), yr("t1", "t2"), yr("t", "t1")]
 
 
 def _build_ratios(fin: dict) -> dict:
@@ -102,11 +111,38 @@ def run_fraud_scorer(financials: dict, status_callback: Optional[Callable] = Non
     financials: the raw financials dict from DataExtractorAgent.
     Returns dict keyed F4..F9, each value has .score (float) and .normalised attributes.
     """
+    # Thread-safe log: buffer messages from worker threads, flush on main thread
+    import threading
+    _log_lock = threading.Lock()
+    _log_buffer = []
+
     def log(msg):
+        # If called from main thread, emit immediately
+        if threading.current_thread() is threading.main_thread():
+            if status_callback:
+                status_callback(msg)
+        else:
+            # Worker thread — buffer and flush later
+            with _log_lock:
+                _log_buffer.append(msg)
+
+    def flush_logs():
+        with _log_lock:
+            msgs = list(_log_buffer)
+            _log_buffer.clear()
         if status_callback:
-            status_callback(msg)
+            for m in msgs:
+                status_callback(m)
 
     log("📊 FraudScorerAgent: launching F4-F9 models in parallel...")
+
+    # ── DEBUG: log key financials and qualitative fields ─────────────────────
+    log(f"  [DEBUG] Keys in financials: {sorted(financials.keys())}")
+    log(f"  [DEBUG] revenue_t={financials.get('revenue_t')}  net_income_t={financials.get('net_income_t')}  total_assets_t={financials.get('total_assets_t')}")
+    log(f"  [DEBUG] auditor_text = {repr(str(financials.get('auditor_text', ''))[:120])}")
+    log(f"  [DEBUG] mda_text     = {repr(str(financials.get('mda_text', ''))[:120])}")
+    log(f"  [DEBUG] related_party_summary = {repr(str(financials.get('related_party_summary', ''))[:120])}")
+    # ── END DEBUG ─────────────────────────────────────────────────────────────
 
     class WrappedResult:
         """Wraps any model result so the pipeline can uniformly access .score/.normalised."""
@@ -128,6 +164,7 @@ def run_fraud_scorer(financials: dict, status_callback: Optional[Callable] = Non
 
     def run_f4():
         from models.f4_beneish import compute
+        log(f"  [DEBUG F4] receivables_t={financials.get('receivables_t')} cogs_t={financials.get('cogs_t')} ppe_t={financials.get('ppe_t')} cfo_t={financials.get('cfo_t')}")
         return "F4", WrappedResult(compute(financials))
 
     def run_f5():
@@ -150,9 +187,17 @@ def run_fraud_scorer(financials: dict, status_callback: Optional[Callable] = Non
 
     def run_f7():
         from models.f7_network import compute
-        # F7 expects (transactions: list, revenue: float)
+        # F7 scores from:
+        #   1. related_party_summary text (NLP — always present from GPT-4o)
+        #   2. transactions list (structured — from SEBI/BSE feeds, usually empty)
+        rp_text      = financials.get("related_party_summary", "")
+        if not isinstance(rp_text, str):
+            rp_text = ""
         transactions = financials.get("transactions", [])
-        return "F7", WrappedResult(compute(transactions, revenue))
+        log(f"  [DEBUG F7] rp_text length={len(rp_text)}  preview={repr(rp_text[:150])}")
+        log(f"  [DEBUG F7] transactions count={len(transactions)}")
+        return "F7", WrappedResult(compute(transactions, revenue,
+                                           related_party_text=rp_text, _log=log))
 
     def run_f8():
         from models.f8_auditor_nlp import compute
@@ -160,7 +205,8 @@ def run_fraud_scorer(financials: dict, status_callback: Optional[Callable] = Non
         text = financials.get("auditor_text", "")
         if not isinstance(text, str):
             text = ""
-        return "F8", WrappedResult(compute(text))
+        log(f"  [DEBUG F8] auditor_text length={len(text)}  preview={repr(text[:150])}")
+        return "F8", WrappedResult(compute(text, _log=log))
 
     def run_f9():
         from models.f9_mda_tone import compute
@@ -168,6 +214,7 @@ def run_fraud_scorer(financials: dict, status_callback: Optional[Callable] = Non
         mda_text = financials.get("mda_text", "")
         if not isinstance(mda_text, str):
             mda_text = ""
+        log(f"  [DEBUG F9] mda_text length={len(mda_text)}  preview={repr(mda_text[:150])}")
         fin_ctx = {
             "actual_revenue_growth": (revenue - financials.get("revenue_t1", revenue)) / max(financials.get("revenue_t1", revenue), 1),
         }
@@ -183,11 +230,20 @@ def run_fraud_scorer(financials: dict, status_callback: Optional[Callable] = Non
             try:
                 fid, result = future.result()
                 results[fid] = result
-                log(f"  ✅ {fid} complete — score: {result.score:.1f}")
+                flush_logs()   # flush any buffered thread logs first
+                if status_callback:
+                    status_callback(f"  ✅ {fid} complete — score: {result.score:.1f}")
             except Exception as e:
-                fid = fname.replace("run_", "").upper()   # run_f4 → F4
-                log(f"  ⚠️ {fid} failed: {str(e)[:100]}")
+                import traceback
+                fid = fname.replace("run_", "").upper()
+                tb = traceback.format_exc()
+                flush_logs()
+                if status_callback:
+                    status_callback(f"  ⚠️ {fid} failed: {str(e)[:200]}")
+                    status_callback(f"  [DEBUG {fid} TRACEBACK] {tb[-600:]}")
                 results[fid] = WrappedResult(50.0)
 
-    log(f"📊 FraudScorerAgent: all models complete ({len(results)}/6)")
+    flush_logs()  # catch any remaining buffered messages
+    if status_callback:
+        status_callback(f"📊 FraudScorerAgent: all models complete ({len(results)}/6)")
     return results

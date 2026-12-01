@@ -1,7 +1,11 @@
 """
 F7 — Related Party Network Graph Analyser
 NetworkX + PageRank + cycle detection.
+
+When structured transactions are available: graph-based scoring (PageRank + cycles + RPT %).
+When only text summary available: NLP keyword scoring from related_party_summary.
 """
+import re
 import networkx as nx
 import numpy as np
 from dataclasses import dataclass, field
@@ -13,17 +17,95 @@ class NetworkResult:
     cycle_count: int
     high_value_rpt: float       # related-party transaction value as % of revenue
     normalised: float           # 0–100
+    score: float                # alias for normalised (pipeline uses .score)
     flags: list[str]
     top_nodes: list             # [(node, pagerank), ...]
     detail: str
 
 
-def compute(transactions: list[dict], revenue: float) -> NetworkResult:
+# ── NLP fallback: keyword scoring from related_party_summary text ─────────────
+
+HIGH_RISK_KW = [
+    "circular transaction", "round-tripping", "circular transfer",
+    "promoter loan", "promoter advance", "inter-company loan",
+    "unsecured loan", "unexplained transfer",
+    "fictitious transaction", "sham transaction",
+    "frequent auditor change", "auditor resigned",
+    "pledge", "hypothecation", "encumbrance",
+    "shell company", "subsidiary misuse",
+]
+MEDIUM_RISK_KW = [
+    "related party", "related-party", "promoter", "inter-company",
+    "intra-group", "group entity", "associate company",
+    "substantial transaction", "significant transaction",
+    "loan to", "advance to", "transfer to",
+    "above market rate", "below market rate",
+    "lack of disclosure", "insufficient disclosure",
+    "undisclosed", "not disclosed",
+    "raise concerns", "raises concerns",
+    "material transaction", "abnormal transaction",
+]
+CLEAN_KW = [
+    "no significant", "no material", "no related-party concerns",
+    "no concerns identified", "clean",
+    "arm's length", "arms length", "adequately disclosed",
+    "properly disclosed", "board approved", "audit committee approved",
+    "no loans to promoter", "standard commercial terms",
+    "transparent disclosure",
+]
+
+
+def _text_score(text: str) -> tuple:
+    """NLP score from related_party_summary. Returns (score_0_100, rationale)."""
+    if not text or not text.strip():
+        return 20.0, "No related-party text — baseline applied"
+
+    t = text.lower()
+    clean_hits = sum(1 for kw in CLEAN_KW if kw in t)
+    high_hits  = sum(1 for kw in HIGH_RISK_KW if kw in t)
+
+    # Count medium-risk keywords with negation awareness
+    med_hits = 0
+    for kw in MEDIUM_RISK_KW:
+        pos = t.find(kw)
+        if pos == -1:
+            continue
+        prefix = t[max(0, pos - 40):pos]
+        if re.search(r'\b(no|not|without|none|never)\b\s*\w*\s*$', prefix):
+            continue  # negated — skip
+        med_hits += 1
+
+    if clean_hits >= 2 and high_hits == 0 and med_hits == 0:
+        return 15.0, f"Clean: {clean_hits} clean signals, no risk keywords"
+    if clean_hits >= 1 and high_hits == 0 and med_hits <= 1:
+        return 20.0, f"Mostly clean: {clean_hits} clean signal(s)"
+    if high_hits >= 2:
+        score = min(80 + high_hits * 3, 95)
+        return float(score), f"High risk: {high_hits} high-risk keywords"
+    if high_hits == 1:
+        return float(min(65 + med_hits * 2, 80)), f"Elevated: 1 high-risk keyword + {med_hits} medium"
+    if med_hits >= 4:
+        return 60.0, f"Moderate-high: {med_hits} medium-risk signals"
+    if med_hits >= 2:
+        return 50.0, f"Moderate: {med_hits} medium-risk signals"
+    if med_hits == 1:
+        return 35.0, f"Low-moderate: 1 medium-risk signal"
+    return 25.0, "Low: no specific risk keywords found"
+
+
+# ── Graph-based scoring ───────────────────────────────────────────────────────
+
+def compute(transactions: list, revenue: float,
+            related_party_text: str = "", _log=None) -> NetworkResult:
     """
     transactions: list of dicts:
         {from: str, to: str, value: float, type: "loan"|"sale"|"guarantee"|"investment"}
-    revenue: total company revenue (for % calculation)
+    revenue: total company revenue in Crore INR (for % calculation)
+    related_party_text: GPT-4o summary — used as fallback when transactions is empty
     """
+    def log(msg):
+        if _log: _log(msg)
+
     G = nx.DiGraph()
     total_rpt_value = 0.0
 
@@ -34,7 +116,15 @@ def compute(transactions: list[dict], revenue: float) -> NetworkResult:
         total_rpt_value += t.get("value", 0)
 
     if G.number_of_nodes() == 0:
-        return NetworkResult(0.0, 0, 0.0, 0.0, [], [], "No related-party transactions found.")
+        # No structured transactions — fall back to NLP scoring from summary text
+        text_score, rationale = _text_score(related_party_text)
+        log(f"  [F7 INTERNAL] No transactions — NLP fallback: score={text_score:.1f} ({rationale})")
+        return NetworkResult(
+            pagerank_score=0.0, cycle_count=0, high_value_rpt=0.0,
+            normalised=text_score, score=text_score,
+            flags=[], top_nodes=[],
+            detail=f"NLP fallback: {rationale}",
+        )
 
     # PageRank
     pr = nx.pagerank(G, weight="weight")
@@ -71,10 +161,12 @@ def compute(transactions: list[dict], revenue: float) -> NetworkResult:
               f"Cycles = {cycle_count}. "
               f"RPT = {rpt_pct:.1%} of revenue.")
 
+    log(f"  [F7 INTERNAL] Graph: {detail}")
+
     return NetworkResult(
         pagerank_score=max_pr, cycle_count=cycle_count,
-        high_value_rpt=rpt_pct, normalised=normalised,
-        flags=flags, top_nodes=top_nodes, detail=detail
+        high_value_rpt=rpt_pct, normalised=normalised, score=normalised,
+        flags=flags, top_nodes=top_nodes, detail=detail,
     )
 
 

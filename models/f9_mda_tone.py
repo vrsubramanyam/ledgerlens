@@ -16,7 +16,7 @@ class MDAResult:
     specificity_score: float    # 0–1 (vague vs specific)
     consistency_score: float    # 0–1 (matches financials)
     normalised: float           # 0–100 risk (high optimism + poor financials = high risk)
-    flags: list[str]
+    flags: list
     gpt_summary: str
     detail: str
 
@@ -25,17 +25,24 @@ _OPTIMISM_KW = [
     "strong growth", "significant improvement", "robust", "record performance",
     "exceptional", "unprecedented", "best ever", "transformative", "breakthrough",
     "outperform", "accelerate", "momentum", "confident", "positive outlook",
+    "healthy growth", "strong performance", "excellent results",
 ]
 _PESSIMISM_KW = [
     "headwinds", "challenging", "difficult", "uncertain", "slowdown",
-    "below expectations", "pressure", "decline", "weakness",
+    "below expectations", "pressure", "decline", "weakness", "concerns",
+    "subdued", "muted",
 ]
 _VAGUE_KW = ["approximately", "various", "certain", "some", "several", "going forward"]
-_SPECIFIC_KW = ["%", "₹", "crore", "million", "basis points", "year-over-year",
-                "quarter-on-quarter", "FY2", "Q", "bps"]
+_SPECIFIC_KW = ["%", "₹", "crore", "million", "billion", "basis points",
+                "year-over-year", "quarter-on-quarter", "FY2", "Q", "bps"]
+_RED_FLAG_KW = [
+    "restate", "revision", "under investigation", "regulatory action",
+    "show cause", "sebi notice", "ed notice", "income tax notice",
+    "promoter pledge", "liquidity concerns", "debt restructuring",
+]
 
 
-def _keyword_tone(text: str) -> tuple[float, float]:
+def _keyword_tone(text: str) -> tuple:
     """Returns (tone -1..+1, specificity 0..1)"""
     t = text.lower()
     opt = sum(1 for kw in _OPTIMISM_KW if kw in t)
@@ -50,6 +57,9 @@ def _keyword_tone(text: str) -> tuple[float, float]:
 
 def _llm_analyse(text: str) -> dict:
     """Call GPT-4o or Claude for structured tone analysis."""
+    if not text or not text.strip():
+        return {}
+
     prompt = """Analyse this MD&A section and return a JSON object with:
 {
   "tone_score": <float -1 to +1, -1=very pessimistic, +1=very optimistic>,
@@ -69,13 +79,13 @@ MD&A text:
             from openai import OpenAI
             client = OpenAI(api_key=openai_key)
             resp = client.chat.completions.create(
-                model="gpt-4o-mini",
+                model="gpt-4o",
                 messages=[{"role": "user", "content": prompt}],
                 response_format={"type": "json_object"},
                 max_tokens=400
             )
             return json.loads(resp.choices[0].message.content)
-        except Exception as e:
+        except Exception:
             pass
 
     # Try Anthropic Claude
@@ -90,18 +100,26 @@ MD&A text:
                 messages=[{"role": "user", "content": prompt}]
             )
             return json.loads(resp.content[0].text)
-        except Exception as e:
+        except Exception:
             pass
 
-    return {}   # will fall back to keyword
+    return {}
 
 
 def compute(mda_text: str, financials: dict = None) -> MDAResult:
     """
     mda_text:   MD&A section text
-    financials: dict with actual_revenue_growth, actual_net_margin, actual_roa
+    financials: dict with actual_revenue_growth (and optionally actual_net_margin, actual_roa)
                 Used to check if narrative matches numbers.
     """
+    if not mda_text or not mda_text.strip():
+        return MDAResult(
+            tone_score=0.0, specificity_score=0.5, consistency_score=0.5,
+            normalised=30.0, flags=["⚠ No MD&A text available"],
+            gpt_summary="No MD&A text provided.",
+            detail="No MD&A text — defaulting to low-risk neutral score."
+        )
+
     # Keyword baseline
     kw_tone, kw_spec = _keyword_tone(mda_text)
 
@@ -111,29 +129,42 @@ def compute(mda_text: str, financials: dict = None) -> MDAResult:
     specificity = llm.get("specificity_score", kw_spec)
     gpt_summary = llm.get("summary", "Keyword-based analysis (no API key)")
 
-    # Consistency check vs actual financials
-    consistency = 1.0
-    flags = []
-    if financials:
-        actual_growth = financials.get("actual_revenue_growth", 0)
-        # If management is very optimistic (>0.5) but revenue actually shrank
-        if tone > 0.5 and actual_growth < 0:
-            consistency = 0.2
-            flags.append("⚠ Highly optimistic tone despite negative revenue growth")
-        elif tone > 0.3 and actual_growth < 0.03:
-            consistency = 0.5
-            flags.append("⚠ Optimistic narrative vs weak actual growth")
-        else:
-            consistency = 0.8
+    # Red flag check — direct mentions of regulatory/legal issues
+    red_flags = [kw for kw in _RED_FLAG_KW if kw in mda_text.lower()]
+    red_flag_penalty = len(red_flags) * 10
 
-    # Risk score: high optimism + low consistency = high risk
-    # Zero risk: pessimistic + consistent. Max risk: very optimistic + inconsistent.
-    risk_from_tone = max(0, tone) * 40          # 0–40
-    risk_from_consistency = (1 - consistency) * 60  # 0–60
-    normalised = float(min(risk_from_tone + risk_from_consistency, 100))
+    # Consistency check vs actual financials
+    consistency = 0.7  # default: moderately consistent
+    flags = []
+
+    if financials:
+        actual_growth = financials.get("actual_revenue_growth", None)
+        if actual_growth is not None:
+            if tone > 0.5 and actual_growth < 0:
+                consistency = 0.1
+                flags.append("⚠ Highly optimistic tone despite negative revenue growth")
+            elif tone > 0.3 and actual_growth < 0.03:
+                consistency = 0.4
+                flags.append("⚠ Optimistic narrative vs weak actual growth (<3%)")
+            elif tone > 0.0 and actual_growth >= 0.05:
+                consistency = 0.9   # optimism justified by real growth
+            else:
+                consistency = 0.7
+
+    for rf in red_flags:
+        flags.append(f"⚠ Red flag: '{rf}' mentioned in MD&A")
+
+    # Risk score:
+    # - Unjustified optimism (high tone + low consistency) = high risk
+    # - Pessimistic but honest (low tone + decent consistency) = low risk
+    # - Red flags = direct penalty
+    risk_from_tone = max(0, tone) * 35           # 0–35
+    risk_from_consistency = (1 - consistency) * 50   # 0–50
+    normalised = float(min(risk_from_tone + risk_from_consistency + red_flag_penalty, 100))
 
     detail = (f"Tone = {tone:+.2f}. Specificity = {specificity:.2f}. "
-              f"Consistency = {consistency:.2f}. Risk = {normalised:.0f}/100.")
+              f"Consistency = {consistency:.2f}. RedFlags = {len(red_flags)}. "
+              f"Risk = {normalised:.0f}/100.")
 
     return MDAResult(
         tone_score=tone, specificity_score=specificity,

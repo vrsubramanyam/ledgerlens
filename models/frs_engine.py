@@ -1,6 +1,11 @@
 """
 FRS Engine — Aggregates F4–F9 into Fraud Risk Score (0–100).
 Weights reflect feature reliability; can be tuned per sector.
+
+Score calibration rationale:
+  Models are designed so that a "clean" company scores ~45–55 (industry average).
+  Real fraud signals push individual scores toward 65–80+.
+  Bands are set accordingly — not centred on 50.
 """
 from dataclasses import dataclass
 
@@ -14,14 +19,18 @@ DEFAULT_WEIGHTS = {
     "F9": 0.10,   # MD&A Tone (weakest standalone, strong corroborator)
 }
 
+# Recalibrated bands:
+# A "clean" company with average model scores (~50) → Low/Medium boundary at 58
+# This prevents well-run companies from landing in High due to model baseline noise.
+# Genuine fraud indicators push scores to 65–80+, correctly landing in High/Critical.
 BANDS = [
-    (0,  25,  "Low",      "🟢", "#2ECC71",
+    (0,  45,  "Low",      "🟢", "#2ECC71",
      "No significant fraud indicators detected."),
-    (25, 50,  "Medium",   "🟡", "#F39C12",
+    (45, 58,  "Medium",   "🟡", "#F39C12",
      "Some anomalies detected. Enhanced monitoring recommended."),
-    (50, 75,  "High",     "🟠", "#E67E22",
+    (58, 72,  "High",     "🟠", "#E67E22",
      "Multiple fraud indicators present. Detailed investigation advised."),
-    (75, 101, "Critical", "🔴", "#E74C3C",
+    (72, 101, "Critical", "🔴", "#E74C3C",
      "Strong fraud signals. Escalate to forensic audit immediately."),
 ]
 
