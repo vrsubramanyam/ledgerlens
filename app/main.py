@@ -306,6 +306,22 @@ def _tab_manual_input(use_sample=False):
         st.rerun()
 
 
+def _render_saved_agent_logs():
+    """Always render any saved agent logs from session state (survives tab switches)."""
+    log_keys = [k for k in st.session_state if k.startswith("agent_log_")]
+    for log_key in sorted(log_keys):
+        saved_log = st.session_state.get(log_key, [])
+        if saved_log:
+            # Extract company/year from key name: "agent_log_TCS_2025"
+            label = log_key.replace("agent_log_", "").replace("_", " ", 1)
+            with st.expander(f"📋 Agent Pipeline Log — {label}", expanded=False):
+                st.code("\n".join(saved_log), language=None)
+                st.caption("Log from most recent agent run. Copy for debugging or records.")
+                if st.button("🗑 Clear this log", key=f"clear_{log_key}"):
+                    del st.session_state[log_key]
+                    st.rerun()
+
+
 def _tab_agent_mode():
     """🤖 Agent Mode — enter company name, pipeline does the rest."""
     st.markdown("### 🤖 AI Agent Pipeline")
@@ -325,6 +341,9 @@ def _tab_agent_mode():
         st.info("💡 The agent will search **Screener.in**, **BSE India**, and **NSE India** for financial filings, then run all F4–F9 models automatically.")
         submitted = st.form_submit_button("🚀 Run Agent Pipeline", type="primary")
 
+    # ── Always show saved logs (survives tab switches and reruns) ─────────────
+    _render_saved_agent_logs()
+
     if submitted and company:
         st.markdown("---")
         st.markdown("#### ⚙️ Agent Pipeline Progress")
@@ -332,10 +351,13 @@ def _tab_agent_mode():
         # Live status container
         status_box = st.empty()
         log_lines = []
+        log_key = f"agent_log_{company}_{year}"
 
         def update_status(msg):
             log_lines.append(msg)
             status_box.markdown("\n\n".join(log_lines))
+            # Save to session state so log persists after pipeline completes
+            st.session_state[log_key] = list(log_lines)
 
         # ── HITL Gate handler ──────────────────────────────────────────────────
         gate_containers = {}
@@ -388,6 +410,9 @@ def _tab_agent_mode():
             except Exception as e:
                 st.error(f"Pipeline error: {e}")
                 return
+
+        # Clear live status box — the persistent log is shown by _render_saved_agent_logs()
+        status_box.empty()
 
         # ── Show HITL Gates ────────────────────────────────────────────────────
         if state.gates:
@@ -555,6 +580,64 @@ def _render_result(data):
                 for flag in r.flags:
                     st.markdown(f'<div class="flag-warning">{flag}</div>',
                                 unsafe_allow_html=True)
+
+    # ── Executive Q&A Agent ───────────────────────────────────────────────────
+    st.divider()
+    st.markdown("### 🧠 Ask the AI Analyst")
+    st.caption("Ask Claude any question about this analysis — powered by Anthropic Claude Sonnet")
+
+    run_id = data.get("run_id", "default")
+    chat_key = f"qa_history_{run_id}"
+    if chat_key not in st.session_state:
+        st.session_state[chat_key] = []
+
+    # Suggested questions
+    suggestions = [
+        "Why is the Beneish M-Score so high?",
+        "What are the top 3 red flags in this analysis?",
+        "How does this company compare to industry peers?",
+        "What actions should the audit committee take?",
+        "Is this risk level normal for this sector?",
+    ]
+    st.markdown("**Suggested questions:**")
+    scols = st.columns(len(suggestions))
+    for i, suggestion in enumerate(suggestions):
+        with scols[i]:
+            if st.button(suggestion, key=f"sugg_{run_id}_{i}"):
+                st.session_state[f"qa_input_{run_id}"] = suggestion
+
+    # Chat history display
+    for turn in st.session_state[chat_key]:
+        with st.chat_message(turn["role"]):
+            st.markdown(turn["content"])
+
+    # Input
+    user_q = st.chat_input(
+        "Ask anything about this analysis...",
+        key=f"qa_chat_{run_id}",
+    )
+    # Also check if a suggestion was clicked
+    if not user_q and f"qa_input_{run_id}" in st.session_state:
+        user_q = st.session_state.pop(f"qa_input_{run_id}")
+
+    if user_q:
+        # Show user message
+        with st.chat_message("user"):
+            st.markdown(user_q)
+        st.session_state[chat_key].append({"role": "user", "content": user_q})
+
+        # Get Claude response
+        with st.chat_message("assistant"):
+            with st.spinner("Claude is analyzing..."):
+                from agents.qa_agent import ask_claude, build_context
+                context = build_context(data)
+                response = ask_claude(
+                    question=user_q,
+                    context=context,
+                    chat_history=st.session_state[chat_key][:-1],
+                )
+            st.markdown(response)
+        st.session_state[chat_key].append({"role": "assistant", "content": response})
 
     # ── Export ────────────────────────────────────────────────────────────────
     st.divider()
