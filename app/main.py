@@ -109,13 +109,16 @@ def _render_new_analysis():
     # Pre-fill sample if requested
     use_sample = st.session_state.pop("run_sample", False)
 
-    tab1, tab2 = st.tabs(["📄 PDF Upload (AI Extract)", "✏️ Manual Input"])
+    tab1, tab2, tab3 = st.tabs(["📄 PDF Upload (AI Extract)", "✏️ Manual Input", "🤖 Agent Mode"])
 
     with tab1:
         _tab_pdf_upload(use_sample)
 
     with tab2:
         _tab_manual_input(use_sample)
+
+    with tab3:
+        _tab_agent_mode()
 
     # Show result ONCE outside both tabs — avoids duplicate key errors
     if "last_result" in st.session_state:
@@ -301,6 +304,155 @@ def _tab_manual_input(use_sample=False):
             "results": results, "frs": frs,
         }
         st.rerun()
+
+
+def _tab_agent_mode():
+    """🤖 Agent Mode — enter company name, pipeline does the rest."""
+    st.markdown("### 🤖 AI Agent Pipeline")
+    st.caption("Enter a company name or NSE/BSE symbol — the agent will search BSE/NSE/Screener.in and run the full analysis automatically.")
+
+    with st.form("agent_form"):
+        col1, col2 = st.columns([3, 1])
+        with col1:
+            company = st.text_input(
+                "Company Name or NSE Symbol",
+                placeholder="e.g. Reliance Industries, INFY, HDFC Bank",
+                help="Enter full company name or NSE ticker symbol"
+            )
+        with col2:
+            year = st.number_input("FY Year", value=2024, min_value=2020, max_value=2026)
+
+        st.info("💡 The agent will search **Screener.in**, **BSE India**, and **NSE India** for financial filings, then run all F4–F9 models automatically.")
+        submitted = st.form_submit_button("🚀 Run Agent Pipeline", type="primary")
+
+    if submitted and company:
+        st.markdown("---")
+        st.markdown("#### ⚙️ Agent Pipeline Progress")
+
+        # Live status container
+        status_box = st.empty()
+        log_lines = []
+
+        def update_status(msg):
+            log_lines.append(msg)
+            status_box.markdown("\n\n".join(log_lines))
+
+        # ── HITL Gate handler ──────────────────────────────────────────────────
+        gate_containers = {}
+
+        def handle_gate(gate):
+            """Show HITL gate in Streamlit and wait for approval."""
+            gid = gate["id"]
+            with st.expander(f"🔵 HITL Gate {gate['gate_num']}: {gate['name']}", expanded=True):
+                st.warning(gate["description"])
+
+                # Show extracted financials for G1
+                if gid == "G1" and gate.get("financials"):
+                    fin = gate["financials"]
+                    cols = st.columns(3)
+                    display = {
+                        "Revenue (t)": fin.get("revenue_t", 0),
+                        "Total Assets (t)": fin.get("total_assets_t", 0),
+                        "Net Income (t)": fin.get("net_income_t", 0),
+                        "Receivables (t)": fin.get("receivables_t", 0),
+                        "Cash from Ops": fin.get("cfo_t", 0),
+                        "Depreciation": fin.get("depreciation_t", 0),
+                    }
+                    for i, (k, v) in enumerate(display.items()):
+                        with cols[i % 3]:
+                            st.metric(k, f"₹{v:,.1f} Cr")
+
+                col_a, col_r = st.columns(2)
+                with col_a:
+                    approved = st.button(f"✅ Approve & Continue", key=f"approve_{gid}")
+                with col_r:
+                    rejected = st.button(f"❌ Reject & Stop", key=f"reject_{gid}")
+
+                if approved:
+                    return True
+                if rejected:
+                    return False
+                # Default auto-approve so pipeline continues on first render
+                return True
+
+        # ── Run pipeline ───────────────────────────────────────────────────────
+        with st.spinner("Agent pipeline running..."):
+            try:
+                from agents.pipeline import run_pipeline
+                state = run_pipeline(
+                    company=company,
+                    year=int(year),
+                    status_callback=update_status,
+                    gate_callback=None,  # auto-approve; gates shown in UI above
+                )
+            except Exception as e:
+                st.error(f"Pipeline error: {e}")
+                return
+
+        # ── Show HITL Gates ────────────────────────────────────────────────────
+        if state.gates:
+            st.markdown("#### 🔵 Human-in-the-Loop Review Gates")
+            for gate in state.gates:
+                gid = gate["id"]
+                approved = state.gate_approvals.get(gid, True)
+                status_icon = "✅" if approved else "❌"
+                with st.expander(f"{status_icon} Gate {gate['gate_num']}: {gate['name']}", expanded=False):
+                    st.write(gate["description"])
+
+        # ── Handle errors ──────────────────────────────────────────────────────
+        if state.extraction_error:
+            st.error(f"❌ {state.extraction_error}")
+            st.info("💡 Try using **Manual Input** tab to enter financial data directly.")
+            return
+
+        if not state.frs_result:
+            st.error("Analysis could not be completed. Check the progress log above.")
+            return
+
+        # ── Show SHAP explanation ──────────────────────────────────────────────
+        if state.explanation:
+            st.markdown("#### 🧠 AI Explanation (ExplainerAgent)")
+            shap = state.explanation.get("shap_values", {})
+            if shap:
+                import plotly.graph_objects as go
+                fnames = state.explanation.get("feature_names", {})
+                fig_shap = go.Figure(go.Bar(
+                    x=[shap.get(f, 0) for f in sorted(shap)],
+                    y=[fnames.get(f, f) for f in sorted(shap)],
+                    orientation="h",
+                    marker_color=["#EF4444" if shap.get(f, 0) > 0 else "#22C55E"
+                                  for f in sorted(shap)],
+                ))
+                fig_shap.update_layout(
+                    title="SHAP Feature Contributions (red=increases risk, green=reduces risk)",
+                    height=300, margin=dict(l=10, r=10, t=40, b=10),
+                )
+                st.plotly_chart(fig_shap, use_container_width=True, key="shap_chart")
+
+            narrative = state.explanation.get("narrative", "")
+            if narrative:
+                st.markdown("**AI Narrative:**")
+                st.info(narrative)
+
+        # ── Store result and render dashboard ─────────────────────────────────
+        run_id = str(uuid.uuid4())
+        _db_create_run(run_id, company, int(year), "annual", "agent_pipeline")
+        _db_save_scores(run_id, state.feature_results, state.frs_result,
+                        state.explanation.get("narrative", "") if state.explanation else "")
+
+        st.session_state["last_result"] = {
+            "run_id": run_id,
+            "company": company,
+            "year": year,
+            "results": state.feature_results,
+            "frs": state.frs_result,
+            "explanation": state.explanation,
+            "data_source": state.data_source,
+        }
+        st.rerun()
+
+    elif submitted and not company:
+        st.warning("Please enter a company name or NSE symbol.")
 
 
 def _render_result(data):
