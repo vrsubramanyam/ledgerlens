@@ -384,71 +384,158 @@ def _tab_pdf_upload(use_sample=False):
 
 
 def _tab_manual_input(use_sample=False):
-    st.caption("Enter financial data directly — useful when you have the numbers but not the PDF.")
+    st.caption("Enter financial data directly — all values in **₹ Crore**. Used when you have the numbers but not the PDF.")
 
     from models.f4_beneish import RIL_FY2025
-    # Persist last-used values across reruns so they don't vanish after Run Analysis
     saved = st.session_state.get("manual_form_values", {})
     defaults = RIL_FY2025 if use_sample else saved
 
     with st.form("manual_form"):
-        st.markdown("**Current Year (t) — ₹ Crore**")
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            rev_t  = st.number_input("Revenue", value=float(defaults.get("revenue_t", 0)))
-            rec_t  = st.number_input("Receivables", value=float(defaults.get("receivables_t", 0)))
-            cogs_t = st.number_input("COGS", value=float(defaults.get("cogs_t", 0)))
-        with c2:
-            ta_t   = st.number_input("Total Assets", value=float(defaults.get("total_assets_t", 0)))
-            ca_t   = st.number_input("Current Assets", value=float(defaults.get("current_assets_t", 0)))
-            ppe_t  = st.number_input("PPE", value=float(defaults.get("ppe_t", 0)))
-        with c3:
-            ni_t   = st.number_input("Net Income", value=float(defaults.get("net_income_t", 0)))
-            cfo_t  = st.number_input("Cash from Operations", value=float(defaults.get("cfo_t", 0)))
-            dep_t  = st.number_input("Depreciation", value=float(defaults.get("depreciation_t", 0)))
+        # ── Company & Year ────────────────────────────────────────────────────
+        hc1, hc2 = st.columns([3, 1])
+        with hc1:
+            company = st.text_input("Company Name",
+                                    value="Reliance Industries Ltd" if use_sample else "",
+                                    placeholder="e.g. Infosys Ltd")
+        with hc2:
+            year = st.number_input("Filing Year", value=2025 if use_sample else 2024,
+                                   min_value=2000, max_value=2030)
 
-        st.markdown("**Prior Year (t-1) — ₹ Crore**")
-        c4, c5, c6 = st.columns(3)
-        with c4:
-            rev_t1  = st.number_input("Revenue (t-1)", value=float(defaults.get("revenue_t1", 0)))
-            rec_t1  = st.number_input("Receivables (t-1)", value=float(defaults.get("receivables_t1", 0)))
-        with c5:
-            ta_t1   = st.number_input("Total Assets (t-1)", value=float(defaults.get("total_assets_t1", 0)))
-            ppe_t1  = st.number_input("PPE (t-1)", value=float(defaults.get("ppe_t1", 0)))
-        with c6:
-            cogs_t1 = st.number_input("COGS (t-1)", value=float(defaults.get("cogs_t1", 0)))
-            dep_t1  = st.number_input("Depreciation (t-1)", value=float(defaults.get("depreciation_t1", 0)))
+        st.divider()
 
-        company = st.text_input("Company Name",
-                                value="Reliance Industries Ltd" if use_sample else "")
-        year    = st.number_input("Year", value=2025 if use_sample else 2024,
-                                  min_value=2000, max_value=2030)
+        # ── Current Year (t) ─────────────────────────────────────────────────
+        st.markdown("#### 📅 Current Year (t) — ₹ Crore")
+        st.caption("From the most recent annual report's P&L, Balance Sheet and Cash Flow statement.")
 
-        submitted = st.form_submit_button("🚀 Run Analysis", type="primary")
+        # Row 1: P&L items
+        st.markdown("**Profit & Loss**")
+        r1c1, r1c2, r1c3, r1c4 = st.columns(4)
+        with r1c1:
+            rev_t  = st.number_input("Revenue from Operations",
+                                     value=float(defaults.get("revenue_t", 0)),
+                                     help="Total revenue / net sales for the year", format="%.0f")
+        with r1c2:
+            cogs_t = st.number_input("Cost of Goods Sold (COGS)",
+                                     value=float(defaults.get("cogs_t", 0)),
+                                     help="Employee costs + direct expenses; or Cost of Revenue", format="%.0f")
+        with r1c3:
+            sga_t  = st.number_input("SG&A / Admin Expenses",
+                                     value=float(defaults.get("sga_t", 0)),
+                                     help="Selling, General & Administrative expenses", format="%.0f")
+        with r1c4:
+            ni_t   = st.number_input("Net Profit (PAT)",
+                                     value=float(defaults.get("net_income_t", 0)),
+                                     help="Profit after tax for the year", format="%.0f")
+
+        st.markdown("**Balance Sheet**")
+        r2c1, r2c2, r2c3, r2c4 = st.columns(4)
+        with r2c1:
+            ta_t   = st.number_input("Total Assets",
+                                     value=float(defaults.get("total_assets_t", 0)),
+                                     help="Total assets from Balance Sheet", format="%.0f")
+        with r2c2:
+            ca_t   = st.number_input("Current Assets",
+                                     value=float(defaults.get("current_assets_t", 0)),
+                                     help="Total current assets", format="%.0f")
+        with r2c3:
+            rec_t  = st.number_input("Trade Receivables",
+                                     value=float(defaults.get("receivables_t", 0)),
+                                     help="Accounts receivable / debtors", format="%.0f")
+        with r2c4:
+            ppe_t  = st.number_input("Property, Plant & Equipment",
+                                     value=float(defaults.get("ppe_t", 0)),
+                                     help="Net block / tangible fixed assets", format="%.0f")
+
+        r3c1, r3c2, r3c3, r3c4 = st.columns(4)
+        with r3c1:
+            cl_t   = st.number_input("Current Liabilities",
+                                     value=float(defaults.get("current_liab_t", 0)),
+                                     help="Total current liabilities", format="%.0f")
+        with r3c2:
+            ltd_t  = st.number_input("Long-term Debt / Borrowings",
+                                     value=float(defaults.get("long_term_debt_t", 0)),
+                                     help="Non-current borrowings + lease liabilities", format="%.0f")
+        with r3c3:
+            dep_t  = st.number_input("Depreciation & Amortisation",
+                                     value=float(defaults.get("depreciation_t", 0)),
+                                     help="D&A charged during the year", format="%.0f")
+        with r3c4:
+            cfo_t  = st.number_input("Cash from Operations (CFO)",
+                                     value=float(defaults.get("cfo_t", 0)),
+                                     help="Net cash generated from operating activities", format="%.0f")
+
+        st.divider()
+
+        # ── Prior Year (t-1) ──────────────────────────────────────────────────
+        st.markdown("#### 📅 Prior Year (t-1) — ₹ Crore")
+        st.caption("From the previous year's annual report (or comparative column in the most recent report).")
+
+        p1c1, p1c2, p1c3, p1c4 = st.columns(4)
+        with p1c1:
+            rev_t1  = st.number_input("Revenue (t-1)",
+                                      value=float(defaults.get("revenue_t1", 0)), format="%.0f")
+        with p1c2:
+            cogs_t1 = st.number_input("COGS (t-1)",
+                                      value=float(defaults.get("cogs_t1", 0)), format="%.0f")
+        with p1c3:
+            sga_t1  = st.number_input("SG&A (t-1)",
+                                      value=float(defaults.get("sga_t1", 0)), format="%.0f")
+        with p1c4:
+            ni_t1   = st.number_input("Net Profit (t-1)",
+                                      value=float(defaults.get("net_income_t1", 0)), format="%.0f")
+
+        p2c1, p2c2, p2c3, p2c4 = st.columns(4)
+        with p2c1:
+            ta_t1   = st.number_input("Total Assets (t-1)",
+                                      value=float(defaults.get("total_assets_t1", 0)), format="%.0f")
+        with p2c2:
+            rec_t1  = st.number_input("Trade Receivables (t-1)",
+                                      value=float(defaults.get("receivables_t1", 0)), format="%.0f")
+        with p2c3:
+            ppe_t1  = st.number_input("PPE (t-1)",
+                                      value=float(defaults.get("ppe_t1", 0)), format="%.0f")
+        with p2c4:
+            dep_t1  = st.number_input("Depreciation (t-1)",
+                                      value=float(defaults.get("depreciation_t1", 0)), format="%.0f")
+
+        p3c1, p3c2, _, _ = st.columns(4)
+        with p3c1:
+            cl_t1  = st.number_input("Current Liabilities (t-1)",
+                                     value=float(defaults.get("current_liab_t1", 0)), format="%.0f")
+        with p3c2:
+            ltd_t1 = st.number_input("Long-term Debt (t-1)",
+                                     value=float(defaults.get("long_term_debt_t1", 0)), format="%.0f")
+
+        st.divider()
+        submitted = st.form_submit_button("🚀 Run Analysis", type="primary", use_container_width=True)
 
     if submitted:
-        # Save values so they persist after rerun
         st.session_state["manual_form_values"] = {
             "revenue_t": rev_t, "revenue_t1": rev_t1,
             "receivables_t": rec_t, "receivables_t1": rec_t1,
             "cogs_t": cogs_t, "cogs_t1": cogs_t1,
+            "sga_t": sga_t, "sga_t1": sga_t1,
             "total_assets_t": ta_t, "total_assets_t1": ta_t1,
             "current_assets_t": ca_t, "ppe_t": ppe_t, "ppe_t1": ppe_t1,
             "depreciation_t": dep_t, "depreciation_t1": dep_t1,
-            "net_income_t": ni_t, "cfo_t": cfo_t,
+            "net_income_t": ni_t, "net_income_t1": ni_t1,
+            "cfo_t": cfo_t,
+            "long_term_debt_t": ltd_t, "long_term_debt_t1": ltd_t1,
+            "current_liab_t": cl_t, "current_liab_t1": cl_t1,
         }
 
         fin = {"financials": {
             "revenue_t": rev_t, "revenue_t1": rev_t1,
             "receivables_t": rec_t, "receivables_t1": rec_t1,
             "cogs_t": cogs_t, "cogs_t1": cogs_t1,
+            "sga_t": sga_t, "sga_t1": sga_t1,
             "total_assets_t": ta_t, "total_assets_t1": ta_t1,
             "current_assets_t": ca_t, "ppe_t": ppe_t, "ppe_t1": ppe_t1,
             "depreciation_t": dep_t, "depreciation_t1": dep_t1,
-            "net_income_t": ni_t, "cfo_t": cfo_t,
-            "long_term_debt_t": ta_t * 0.17, "long_term_debt_t1": ta_t1 * 0.17,
-            "current_liab_t": ca_t * 0.69, "current_liab_t1": ta_t1 * 0.12,
-            "sga_t": rev_t * 0.06, "sga_t1": rev_t1 * 0.06,
+            "net_income_t": ni_t, "net_income_t1": ni_t1,
+            "cfo_t": cfo_t,
+            "long_term_debt_t": ltd_t, "long_term_debt_t1": ltd_t1,
+            "current_liab_t": cl_t, "current_liab_t1": cl_t1,
         }}
 
         with st.spinner("Running 6 AI models..."):
@@ -489,19 +576,45 @@ def _tab_agent_mode():
     st.markdown("### 🤖 AI Agent Pipeline")
     st.caption("Enter a company name or NSE/BSE symbol — the agent will search BSE/NSE/Screener.in and run the full analysis automatically.")
 
-    with st.form("agent_form"):
-        col1, col2 = st.columns([3, 1])
-        with col1:
-            company = st.text_input(
-                "Company Name or NSE Symbol",
-                placeholder="e.g. Reliance Industries, INFY, HDFC Bank",
-                help="Enter full company name or NSE ticker symbol"
-            )
-        with col2:
-            year = st.number_input("FY Year", value=2024, min_value=2020, max_value=2026)
+    # ── Smart company search (OUTSIDE form so it's reactive) ─────────────────
+    search_col, year_col = st.columns([3, 1])
+    with search_col:
+        agent_search = st.text_input(
+            "Company Name or NSE Symbol",
+            placeholder="e.g. TATA, Reliance, INFY, HDFC Bank...",
+            key="agent_company_search",
+            help="Type company name or ticker — matching suggestions will appear below",
+        )
+    with year_col:
+        year = st.number_input("FY Year", value=2024, min_value=2020, max_value=2026, key="agent_year")
 
+    # Suggestion logic — same _NSE_COMPANIES list as PDF tab
+    company = st.session_state.get("agent_selected_company", "")
+    if agent_search and len(agent_search) >= 2:
+        q = agent_search.strip().lower()
+        matches = [(n, t) for n, t in _NSE_COMPANIES if q in n.lower() or q in t.lower().replace(".ns", "")]
+        if matches:
+            match_labels = [f"{n}  ({t.replace('.NS','')})" for n, t in matches]
+            choice = st.selectbox(
+                "📋 Matching companies — select one:",
+                options=["— type to search —"] + match_labels,
+                key="agent_company_selectbox",
+            )
+            if choice != "— type to search —":
+                selected_name = matches[match_labels.index(choice)][0]
+                st.session_state["agent_selected_company"] = selected_name
+                company = selected_name
+                st.success(f"✅ Selected: **{selected_name}**")
+        else:
+            # No match — use raw input as the company name
+            company = agent_search
+            st.caption("ℹ️ No suggestions — using your input directly.")
+    elif agent_search:
+        company = agent_search
+
+    with st.form("agent_form"):
         st.info("💡 The agent will search **Screener.in**, **BSE India**, and **NSE India** for financial filings, then run all F4–F9 models automatically.")
-        submitted = st.form_submit_button("🚀 Run Agent Pipeline", type="primary")
+        submitted = st.form_submit_button("🚀 Run Agent Pipeline", type="primary", use_container_width=True)
 
     if submitted and company:
         # ── Clear ALL stale state from any previous run ────────────────────────

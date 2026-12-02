@@ -138,7 +138,7 @@ RIL_FY2025 = {
     "ppe_t": 580000, "ppe_t1": 540000,
     "depreciation_t": 42000, "depreciation_t1": 39000,
     "sga_t": 55000, "sga_t1": 51000,
-    "net_income_t": 69621, "cfo_t": 85000,
+    "net_income_t": 69621, "net_income_t1": 66702, "cfo_t": 85000,
     "long_term_debt_t": 310000, "long_term_debt_t1": 290000,
     "current_liab_t": 220000, "current_liab_t1": 205000,
 }
