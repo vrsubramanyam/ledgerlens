@@ -10,7 +10,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import plotly.express as px
 import uuid, json
-from datetime import datetime
+from datetime import datetime, timezone
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -44,6 +44,63 @@ st.markdown("""
 .flag-ok      { background:#D4EDDA; border-radius:6px; padding:8px 12px; margin:4px 0; }
 </style>
 """, unsafe_allow_html=True)
+
+# ── NSE company list (module-level so all tabs can use it) ───────────────────
+_NSE_COMPANIES = [
+    ("Infosys",                   "INFY.NS"),
+    ("TCS",                       "TCS.NS"),
+    ("Tata Consultancy Services", "TCS.NS"),
+    ("Wipro",                     "WIPRO.NS"),
+    ("HCL Technologies",          "HCLTECH.NS"),
+    ("Tech Mahindra",             "TECHM.NS"),
+    ("LTIMindtree",               "LTIM.NS"),
+    ("Mphasis",                   "MPHASIS.NS"),
+    ("Persistent Systems",        "PERSISTENT.NS"),
+    ("Coforge",                   "COFORGE.NS"),
+    ("Reliance Industries",       "RELIANCE.NS"),
+    ("HDFC Bank",                 "HDFCBANK.NS"),
+    ("ICICI Bank",                "ICICIBANK.NS"),
+    ("State Bank of India",       "SBIN.NS"),
+    ("Axis Bank",                 "AXISBANK.NS"),
+    ("Kotak Mahindra Bank",       "KOTAKBANK.NS"),
+    ("IndusInd Bank",             "INDUSINDBK.NS"),
+    ("Bajaj Finance",             "BAJFINANCE.NS"),
+    ("HDFC Life",                 "HDFCLIFE.NS"),
+    ("SBI Life Insurance",        "SBILIFE.NS"),
+    ("Larsen & Toubro",           "LT.NS"),
+    ("ITC",                       "ITC.NS"),
+    ("Hindustan Unilever",        "HINDUNILVR.NS"),
+    ("Asian Paints",              "ASIANPAINT.NS"),
+    ("Nestle India",              "NESTLEIND.NS"),
+    ("Britannia",                 "BRITANNIA.NS"),
+    ("Titan Company",             "TITAN.NS"),
+    ("Tata Consumer Products",    "TATACONSUM.NS"),
+    ("Maruti Suzuki",             "MARUTI.NS"),
+    ("Tata Motors",               "TATAMOTORS.NS"),
+    ("Mahindra & Mahindra",       "M&M.NS"),
+    ("Hero MotoCorp",             "HEROMOTOCO.NS"),
+    ("Bajaj Auto",                "BAJAJ-AUTO.NS"),
+    ("Eicher Motors",             "EICHERMOT.NS"),
+    ("Tata Steel",                "TATASTEEL.NS"),
+    ("JSW Steel",                 "JSWSTEEL.NS"),
+    ("Grasim Industries",         "GRASIM.NS"),
+    ("UltraTech Cement",          "ULTRACEMCO.NS"),
+    ("Shree Cement",              "SHREECEM.NS"),
+    ("NTPC",                      "NTPC.NS"),
+    ("Power Grid",                "POWERGRID.NS"),
+    ("Coal India",                "COALINDIA.NS"),
+    ("ONGC",                      "ONGC.NS"),
+    ("IOC",                       "IOC.NS"),
+    ("BPCL",                      "BPCL.NS"),
+    ("Adani Ports",               "ADANIPORTS.NS"),
+    ("Adani Enterprises",         "ADANIENT.NS"),
+    ("Bharti Airtel",             "BHARTIARTL.NS"),
+    ("Sun Pharma",                "SUNPHARMA.NS"),
+    ("Dr Reddy's",                "DRREDDY.NS"),
+    ("Cipla",                     "CIPLA.NS"),
+    ("Divi's Laboratories",       "DIVISLAB.NS"),
+    ("Apollo Hospitals",          "APOLLOHOSP.NS"),
+]
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
 with st.sidebar:
@@ -134,7 +191,7 @@ def _render_home():
             st.markdown(f"**{step}** — {desc}")
     with col_r:
         st.markdown("### Quick Start")
-        if st.button("▶ Run Sample Analysis (RIL FY2025)", use_container_width=True, type="primary"):
+        if st.button("▶ Run Sample Analysis (RIL FY2025)", width="stretch", type="primary"):
             st.session_state["run_sample"] = True
             st.switch_page("pages/new_analysis.py") if False else None
             st.session_state["page"] = "📤 New Analysis"
@@ -147,35 +204,66 @@ def _render_new_analysis():
     # Pre-fill sample if requested
     use_sample = st.session_state.pop("run_sample", False)
 
+    # Which tab produced the last result — keep result rendered inside that tab
+    result_tab = st.session_state.get("active_input_tab", 0)
+
     tab1, tab2, tab3 = st.tabs(["📄 PDF Upload (AI Extract)", "✏️ Manual Input", "🤖 Agent Mode"])
 
     with tab1:
         _tab_pdf_upload(use_sample)
+        if result_tab == 0 and "last_result" in st.session_state:
+            _render_result(st.session_state["last_result"])
 
     with tab2:
         _tab_manual_input(use_sample)
+        if result_tab == 1 and "last_result" in st.session_state:
+            _render_result(st.session_state["last_result"])
 
     with tab3:
         _tab_agent_mode()
-
-    # Show result ONCE outside both tabs — avoids duplicate key errors
-    if "last_result" in st.session_state:
-        _render_result(st.session_state["last_result"])
+        if result_tab == 2 and "last_result" in st.session_state:
+            _render_result(st.session_state["last_result"])
 
 
 def _tab_pdf_upload(use_sample=False):
     st.markdown('<div class="section-header">Step 1 — Upload Filing</div>',
                 unsafe_allow_html=True)
 
-    col1, col2, col3 = st.columns(3)
-    with col1:
-        company = st.text_input("Company Name",
-                                value="Reliance Industries Ltd" if use_sample else "")
-    with col2:
+    # ── Company search with suggestions (outside form for reactivity) ──────────
+    pdf_search_col, pdf_year_col, pdf_type_col = st.columns([3, 1, 1])
+    with pdf_search_col:
+        pdf_company_search = st.text_input(
+            "Company Name",
+            value="Reliance Industries Ltd" if use_sample else st.session_state.get("pdf_selected_company", ""),
+            placeholder="e.g. TATA, Infosys, Reliance, HDFC Bank...",
+            key="pdf_company_search",
+        )
+    with pdf_year_col:
         year = st.number_input("Filing Year", value=2025 if use_sample else 2024,
-                               min_value=2000, max_value=2030)
-    with col3:
-        filing_type = st.selectbox("Filing Type", ["Annual Report", "Quarterly"])
+                               min_value=2000, max_value=2030, key="pdf_year")
+    with pdf_type_col:
+        filing_type = st.selectbox("Filing Type", ["Annual Report", "Quarterly"], key="pdf_filing_type")
+
+    # Company suggestions dropdown
+    company = st.session_state.get("pdf_selected_company", "")
+    if pdf_company_search and len(pdf_company_search) >= 2 and not use_sample:
+        q = pdf_company_search.strip().lower()
+        matches = [(n, t) for n, t in _NSE_COMPANIES if q in n.lower() or q in t.lower().replace(".ns", "")]
+        if matches:
+            match_labels = ["— select company —"] + [f"{n}  ({t.replace('.NS','')})" for n, t in matches]
+            choice = st.selectbox("📋 Matching companies — select one:", match_labels, key="pdf_company_choice")
+            if choice != "— select company —":
+                idx = match_labels.index(choice) - 1
+                selected_name = matches[idx][0]
+                st.session_state["pdf_selected_company"] = selected_name
+                company = selected_name
+                st.success(f"✅ Selected: **{selected_name}**")
+            else:
+                company = pdf_company_search
+        else:
+            company = pdf_company_search
+    elif pdf_company_search:
+        company = pdf_company_search
 
     uploaded_files = st.file_uploader(
         "Upload Annual Report PDFs (up to 3 years for best accuracy)",
@@ -193,49 +281,7 @@ def _tab_pdf_upload(use_sample=False):
             st.info("💡 Upload 2–3 years of annual reports for more accurate trend analysis, or enter an NSE ticker below to auto-fetch historical data.")
 
     # ── NSE Ticker lookup with suggestions ───────────────────────────────────
-    # Common NSE-listed companies: (Display Name, NSE ticker suffix .NS)
-    _NSE_COMPANIES = [
-        ("Infosys",                  "INFY.NS"),
-        ("TCS",                      "TCS.NS"),
-        ("Wipro",                    "WIPRO.NS"),
-        ("HCL Technologies",         "HCLTECH.NS"),
-        ("Tech Mahindra",            "TECHM.NS"),
-        ("Reliance Industries",      "RELIANCE.NS"),
-        ("HDFC Bank",                "HDFCBANK.NS"),
-        ("ICICI Bank",               "ICICIBANK.NS"),
-        ("State Bank of India",      "SBIN.NS"),
-        ("Axis Bank",                "AXISBANK.NS"),
-        ("Kotak Mahindra Bank",      "KOTAKBANK.NS"),
-        ("Bajaj Finance",            "BAJFINANCE.NS"),
-        ("Larsen & Toubro",          "LT.NS"),
-        ("ITC",                      "ITC.NS"),
-        ("Hindustan Unilever",       "HINDUNILVR.NS"),
-        ("Asian Paints",             "ASIANPAINT.NS"),
-        ("Maruti Suzuki",            "MARUTI.NS"),
-        ("Tata Motors",              "TATAMOTORS.NS"),
-        ("Tata Steel",               "TATASTEEL.NS"),
-        ("NTPC",                     "NTPC.NS"),
-        ("Power Grid",               "POWERGRID.NS"),
-        ("Sun Pharma",               "SUNPHARMA.NS"),
-        ("Dr Reddy's",               "DRREDDY.NS"),
-        ("Cipla",                    "CIPLA.NS"),
-        ("Adani Ports",              "ADANIPORTS.NS"),
-        ("Adani Enterprises",        "ADANIENT.NS"),
-        ("JSW Steel",                "JSWSTEEL.NS"),
-        ("Bharti Airtel",            "BHARTIARTL.NS"),
-        ("Nestle India",             "NESTLEIND.NS"),
-        ("Titan Company",            "TITAN.NS"),
-        ("Ultratech Cement",         "ULTRACEMCO.NS"),
-        ("Mahindra & Mahindra",      "M&M.NS"),
-        ("Bajaj Auto",               "BAJAJ-AUTO.NS"),
-        ("Hero MotoCorp",            "HEROMOTOCO.NS"),
-        ("IndusInd Bank",            "INDUSINDBK.NS"),
-        ("Tata Consultancy Services","TCS.NS"),
-        ("Mphasis",                  "MPHASIS.NS"),
-        ("Persistent Systems",       "PERSISTENT.NS"),
-        ("Coforge",                  "COFORGE.NS"),
-        ("LTIMindtree",              "LTIM.NS"),
-    ]
+    # _NSE_COMPANIES is defined at module level above
     _ticker_map = {name.lower(): tick for name, tick in _NSE_COMPANIES}
     _all_labels = [f"{name} ({tick})" for name, tick in _NSE_COMPANIES]
 
@@ -305,15 +351,25 @@ def _tab_pdf_upload(use_sample=False):
 
     if st.button("🚀 Extract & Analyse", type="primary",
                  disabled=(not uploaded_files and not use_sample)):
-        with st.spinner("Extracting financial data..."):
+        n_pdfs = len(uploaded_files) if not use_sample else 0
+        total_steps = n_pdfs + 2  # extract each PDF + merge + store
+        with st.status(f"⚙️ Extracting financial data… (0/{total_steps} steps)", expanded=True) as status_box:
+            def pdf_progress(msg, step):
+                status_box.update(label=f"⚙️ {msg} ({step}/{total_steps} steps)")
+                st.write(f"{'✅' if step > 0 else '🔄'} {msg}")
+
             if use_sample:
+                st.write("📌 Loading RIL FY2025 sample data…")
                 fin_data = _get_ril_sample_data()
+                st.write("✅ Sample data loaded.")
             else:
-                fin_data = _extract_and_merge_pdfs(uploaded_files)
+                fin_data = _extract_and_merge_pdfs(uploaded_files, progress_cb=pdf_progress)
                 # Inject ticker so _run_all_features can fetch yFinance history for F5
                 fin_data["ticker"] = yf_ticker.strip().upper() if yf_ticker.strip() else ""
                 if fin_data["ticker"]:
                     print(f"[DEBUG] PDF mode ticker set: {fin_data['ticker']}")
+                    st.write(f"📡 Ticker set: **{fin_data['ticker']}** (will fetch yFinance history)")
+            status_box.update(label="✅ Extraction complete!", state="complete", expanded=False)
 
             # Store in session for review gate
             run_id = str(uuid.uuid4())
@@ -332,6 +388,7 @@ def _tab_pdf_upload(use_sample=False):
                            st.session_state["pending_run"]["source_file"])
 
         st.success("✅ Extraction complete! Review the data below before scoring.")
+        st.session_state["active_input_tab"] = 0
         st.rerun()
 
     # Human Review Gate ────────────────────────────────────────────────────────
@@ -343,11 +400,30 @@ def _tab_pdf_upload(use_sample=False):
         st.caption("Verify the AI-extracted values. Edit any incorrect cells before proceeding.")
 
         fin = run["extracted"]
+
+        # ── Show fin_series summary (all years extracted) ─────────────────────
+        fin_series = fin.get("fin_series", [])
+        if fin_series:
+            st.markdown(f"**📅 Years extracted: {len(fin_series)}**")
+            series_rows = []
+            for i, yr in enumerate(fin_series):
+                label = ["Oldest", "Prior", "Current (t)"][min(i, 2)] if len(fin_series) <= 3 else f"Year {i+1}"
+                series_rows.append({
+                    "Year": label,
+                    "Revenue (₹ Cr)": f"{yr.get('revenue', 0):,.0f}",
+                    "Net Income (₹ Cr)": f"{yr.get('net_income', 0):,.0f}",
+                    "Total Assets (₹ Cr)": f"{yr.get('total_assets', 0):,.0f}",
+                })
+            st.dataframe(pd.DataFrame(series_rows), width="stretch", hide_index=True)
+            st.divider()
+        else:
+            st.warning("⚠️ Only 1 year of data extracted — upload 2–3 PDFs for trend analysis (F5).")
+
         df = pd.DataFrame([
             {"Field": k, "Extracted Value (₹ Cr)": v}
             for k, v in fin.get("financials", {}).items()
         ])
-        edited = st.data_editor(df, use_container_width=True, num_rows="fixed")
+        edited = st.data_editor(df, width="stretch", num_rows="fixed")
 
         reviewer_notes = st.text_area("Reviewer Notes (optional)",
                                       placeholder="Note any adjustments made...")
@@ -374,11 +450,13 @@ def _tab_pdf_upload(use_sample=False):
                 }
                 del st.session_state["pending_run"]
                 st.success("✅ Scoring complete!")
+                st.session_state["active_input_tab"] = 0
                 st.rerun()
 
         with col_b:
             if st.button("🔄 Re-extract"):
                 del st.session_state["pending_run"]
+                st.session_state["active_input_tab"] = 0
                 st.rerun()
 
 
@@ -390,16 +468,41 @@ def _tab_manual_input(use_sample=False):
     saved = st.session_state.get("manual_form_values", {})
     defaults = RIL_FY2025 if use_sample else saved
 
+    # ── Company search with suggestions (OUTSIDE form for reactivity) ─────────
+    mn_search_col, mn_year_col = st.columns([3, 1])
+    with mn_search_col:
+        mn_company_search = st.text_input(
+            "Company Name",
+            value="Reliance Industries Ltd" if use_sample else st.session_state.get("manual_selected_company", ""),
+            placeholder="e.g. TATA, Infosys, Reliance, HDFC Bank...",
+            key="manual_company_search",
+        )
+    with mn_year_col:
+        year = st.number_input("Filing Year", value=2025 if use_sample else 2024,
+                               min_value=2000, max_value=2030, key="manual_year")
+
+    company = st.session_state.get("manual_selected_company", "")
+    if mn_company_search and len(mn_company_search) >= 2 and not use_sample:
+        q = mn_company_search.strip().lower()
+        matches = [(n, t) for n, t in _NSE_COMPANIES if q in n.lower() or q in t.lower().replace(".ns", "")]
+        if matches:
+            match_labels = ["— select company —"] + [f"{n}  ({t.replace('.NS','')})" for n, t in matches]
+            choice = st.selectbox("📋 Matching companies — select one:", match_labels, key="manual_company_choice")
+            if choice != "— select company —":
+                idx = match_labels.index(choice) - 1
+                st.session_state["manual_selected_company"] = matches[idx][0]
+                company = matches[idx][0]
+                st.success(f"✅ Selected: **{company}**")
+            else:
+                company = mn_company_search
+        else:
+            company = mn_company_search
+    elif mn_company_search:
+        company = mn_company_search
+
     with st.form("manual_form"):
-        # ── Company & Year ────────────────────────────────────────────────────
-        hc1, hc2 = st.columns([3, 1])
-        with hc1:
-            company = st.text_input("Company Name",
-                                    value="Reliance Industries Ltd" if use_sample else "",
-                                    placeholder="e.g. Infosys Ltd")
-        with hc2:
-            year = st.number_input("Filing Year", value=2025 if use_sample else 2024,
-                                   min_value=2000, max_value=2030)
+        # ── Year is captured above outside form; show a hidden placeholder ───
+        st.divider()
 
         st.divider()
 
@@ -507,7 +610,7 @@ def _tab_manual_input(use_sample=False):
                                      value=float(defaults.get("long_term_debt_t1", 0)), format="%.0f")
 
         st.divider()
-        submitted = st.form_submit_button("🚀 Run Analysis", type="primary", use_container_width=True)
+        submitted = st.form_submit_button("🚀 Run Analysis", type="primary", width="stretch")
 
     if submitted:
         st.session_state["manual_form_values"] = {
@@ -549,6 +652,7 @@ def _tab_manual_input(use_sample=False):
             "run_id": run_id, "company": company, "year": year,
             "results": results, "frs": frs,
         }
+        st.session_state["active_input_tab"] = 1
         st.rerun()
 
 
@@ -614,7 +718,7 @@ def _tab_agent_mode():
 
     with st.form("agent_form"):
         st.info("💡 The agent will search **Screener.in**, **BSE India**, and **NSE India** for financial filings, then run all F4–F9 models automatically.")
-        submitted = st.form_submit_button("🚀 Run Agent Pipeline", type="primary", use_container_width=True)
+        submitted = st.form_submit_button("🚀 Run Agent Pipeline", type="primary", width="stretch")
 
     if submitted and company:
         # ── Clear ALL stale state from any previous run ────────────────────────
@@ -757,25 +861,35 @@ def _tab_agent_mode():
         st.session_state.pop("_agent_running", None)
         # Store result for dashboard rendering below
         st.session_state["_hitl_complete_state"] = approved_state
+        st.session_state["active_input_tab"] = 2
         st.rerun()
 
     if submitted and company:
         st.markdown("---")
         st.markdown("#### ⚙️ Agent Pipeline Progress")
 
-        # Live status container
-        status_box = st.empty()
-        log_lines = []
+        # Live status container — step-by-step progress
         log_key = f"agent_log_{company}_{year}"
+        log_lines = []
+        step_counter = [0]
+        # Pipeline has ~10 major steps: data fetch + 6 models + FRS + explainer + gate
+        TOTAL_AGENT_STEPS = 10
 
-        def update_status(msg):
-            log_lines.append(msg)
-            status_box.markdown("\n\n".join(log_lines))
-            # Save to session state so log persists after pipeline completes
-            st.session_state[log_key] = list(log_lines)
+        with st.status(f"⚙️ Agent pipeline starting… (0/{TOTAL_AGENT_STEPS} steps)", expanded=True) as agent_status:
+            status_box = st.empty()  # kept for gate handler backward compat
 
-        # ── Run pipeline (Stage 1: Extract + Score; G1/G5 auto, G2/G3/G4 pause) ─
-        with st.spinner("Agent pipeline running..."):
+            def update_status(msg):
+                log_lines.append(msg)
+                st.session_state[log_key] = list(log_lines)
+                # Count major steps by emoji markers
+                if any(msg.startswith(m) for m in ("✅", "📊", "🔍", "📄", "🤖", "⚠️", "🧠", "📈")):
+                    step_counter[0] = min(step_counter[0] + 1, TOTAL_AGENT_STEPS)
+                agent_status.update(
+                    label=f"⚙️ {msg[:80]} ({step_counter[0]}/{TOTAL_AGENT_STEPS} steps)"
+                )
+                st.write(msg)
+
+            # ── Run pipeline (Stage 1: Extract + Score; G1/G5 auto, G2/G3/G4 pause) ─
             try:
                 from agents.pipeline import run_pipeline
                 _hitl_gate_triggered = {}
@@ -799,7 +913,10 @@ def _tab_agent_mode():
                 )
             except Exception as e:
                 st.error(f"Pipeline error: {e}")
+                agent_status.update(label="❌ Pipeline error", state="error")
                 return
+
+            agent_status.update(label=f"✅ Pipeline complete ({TOTAL_AGENT_STEPS}/{TOTAL_AGENT_STEPS} steps)", state="complete", expanded=False)
 
         status_box.empty()
 
@@ -813,6 +930,7 @@ def _tab_agent_mode():
             }
             st.session_state.pop("hitl_rejected", None)
             st.session_state.pop("_agent_running", None)
+            st.session_state["active_input_tab"] = 2
             st.rerun()
 
         # No HITL gate fired — pipeline ran fully, continue to dashboard
@@ -856,7 +974,7 @@ def _tab_agent_mode():
                     title="SHAP Feature Contributions (red=increases risk, green=reduces risk)",
                     height=300, margin=dict(l=10, r=10, t=40, b=10),
                 )
-                st.plotly_chart(fig_shap, use_container_width=True, key="shap_chart")
+                st.plotly_chart(fig_shap, width="stretch", key="shap_chart")
 
             narrative = state.explanation.get("narrative", "")
             if narrative:
@@ -883,6 +1001,7 @@ def _tab_agent_mode():
             "explanation": state.explanation,
             "data_source": state.data_source,
         }
+        st.session_state["active_input_tab"] = 2  # stay on Agent Mode tab
         st.rerun()
 
     # ── Render dashboard after HITL Stage 2 completes ────────────────────────
@@ -953,7 +1072,7 @@ def _render_result(data):
             }
         ))
         fig.update_layout(height=250, margin=dict(t=30, b=0, l=10, r=10))
-        st.plotly_chart(fig, use_container_width=True, key=f"gauge_{data.get('run_id','')}")
+        st.plotly_chart(fig, width="stretch", key=f"gauge_{data.get('run_id','')}")
 
     with col_band:
         st.markdown(f"<div style='text-align:center;font-size:3rem'>{frs.band_emoji}</div>",
@@ -1002,7 +1121,7 @@ def _render_result(data):
         shapes=[dict(type="line", x0=-0.5, x1=5.5, y0=60, y1=60,
                      line=dict(color="red", dash="dash"))]
     )
-    st.plotly_chart(fig2, use_container_width=True, key=f"bars_{data.get('run_id','')}")
+    st.plotly_chart(fig2, width="stretch", key=f"bars_{data.get('run_id','')}")
 
     # ── Detail expanders per feature ──────────────────────────────────────────
     st.markdown("### Feature Details")
@@ -1130,7 +1249,7 @@ def _render_history():
             "Date": r.created_at.strftime("%d %b %Y %H:%M"),
             "Run ID": r.run_id[:8] + "...",
         })
-    st.dataframe(pd.DataFrame(rows), use_container_width=True)
+    st.dataframe(pd.DataFrame(rows), width="stretch")
 
 
 def _render_settings():
@@ -1177,25 +1296,37 @@ def _get_ril_sample_data():
     }
 
 
-def _extract_and_merge_pdfs(uploaded_files: list) -> dict:
+def _extract_and_merge_pdfs(uploaded_files: list, progress_cb=None) -> dict:
     """
     Extract financials from 1–3 annual report PDFs and merge into a single fin_data dict.
     The most recent year becomes _t, the prior year becomes _t1.
     A third year (t-2) is stored in fin_data["fin_series"] for F5 trend analysis.
     PDFs are sorted by extracted revenue (descending = most recent first).
+    progress_cb(msg, step) — called after each major step if provided.
     """
+    def _progress(msg, step):
+        if progress_cb:
+            progress_cb(msg, step)
+
     if not uploaded_files:
         return {}
     if len(uploaded_files) == 1:
-        return _extract_from_pdf(uploaded_files[0])
+        _progress(f"📄 Scanning PDF: {uploaded_files[0].name}", 0)
+        result = _extract_from_pdf(uploaded_files[0])
+        _progress(f"✅ Extracted: {uploaded_files[0].name}", 1)
+        return result
 
-    print(f"[DEBUG MERGE] Extracting {len(uploaded_files)} PDFs…")
+    n = len(uploaded_files)
+    print(f"[DEBUG MERGE] Extracting {n} PDFs…")
     extracted = []
-    for uf in uploaded_files:
+    for i, uf in enumerate(uploaded_files):
+        short = uf.name[:40] + "…" if len(uf.name) > 40 else uf.name
+        _progress(f"📄 Scanning PDF {i+1}/{n}: {short}", i)
         print(f"[DEBUG MERGE] Processing: {uf.name}")
         d = _extract_from_pdf(uf)
         d["_source_name"] = uf.name
         extracted.append(d)
+        _progress(f"✅ Extracted PDF {i+1}/{n}: {short}", i+1)
 
     # Sort by revenue descending — highest revenue = most recent year (usually)
     extracted.sort(key=lambda d: d.get("financials", {}).get("revenue_t", 0), reverse=True)
@@ -1237,6 +1368,7 @@ def _extract_and_merge_pdfs(uploaded_files: list) -> dict:
     base["financials"] = f_base
     base["fin_series"] = fin_series   # passed to _build_fin_series_from_pdf
     # Use auditor/mda from most recent PDF (already in base)
+    _progress(f"✅ Merged {len(extracted)} PDFs → {len(fin_series)} years of data ready", n + 1)
     return base
 
 
@@ -1249,17 +1381,18 @@ def _extract_from_pdf(uploaded_file) -> dict:
     # Match only when the keyword appears as a PAGE HEADING (first ~80 chars of page text),
     # so we pick the actual standalone statement page and not audit report references.
     fin_keywords = {
-        "pl":  re.compile(r"^(statement of profit|profit and loss|profit & loss)", re.I),
-        "bs":  re.compile(r"^balance sheet", re.I),
-        "cf":  re.compile(r"^(statement of cash flows|cash flow)", re.I),
+        # Match anywhere in first line — many reports prefix "Standalone" or "Consolidated"
+        "pl":  re.compile(r"(statement of profit|profit and loss|profit & loss)", re.I),
+        "bs":  re.compile(r"balance sheet", re.I),
+        "cf":  re.compile(r"(statement of cash flows?|cash flow statement)", re.I),
     }
     # Auditor report: heading detection (first line of page)
     auditor_kw = re.compile(
-        r"^(independent auditor|auditor.s report|report on the audit|report of the statutory auditor)", re.I
+        r"(independent auditor|auditor.s report|report on the audit|report of the statutory auditor)", re.I
     )
     # MD&A: management discussion or directors' report as heading
     mda_kw = re.compile(
-        r"^(management.s discussion|management discussion|directors. report|board.s report|"
+        r"(management.s discussion|management discussion|directors. report|board.s report|"
         r"management report|discussion and analysis)", re.I
     )
 
@@ -1272,6 +1405,9 @@ def _extract_from_pdf(uploaded_file) -> dict:
         for i, page in enumerate(pdf.pages):
             # Use only first line of page as heading check
             first_line = (page.extract_text() or "").split("\n")[0].strip()
+            # Skip continuation pages (contd.) — they'll be pulled in via extract_first_section
+            if re.search(r"\(contd\.?\)", first_line, re.I):
+                continue
             for key, pat in fin_keywords.items():
                 if pat.search(first_line):
                     section_pages[key].append(i)
@@ -1798,7 +1934,7 @@ def _db_save_scores(run_id, results, frs, notes):
     run = db.query(AnalysisRun).filter(AnalysisRun.run_id == run_id).first()
     if run:
         run.status = "complete"
-        run.completed_at = datetime.utcnow()
+        run.completed_at = datetime.now(timezone.utc).replace(tzinfo=None)
 
     feat_names = {"f4":"F4","f5":"F5","f6":"F6","f7":"F7","f8":"F8","f9":"F9"}
     for key, fid in feat_names.items():
