@@ -1559,11 +1559,16 @@ def _render_result(data):
 
     # ── Export ────────────────────────────────────────────────────────────────
     st.divider()
-    if st.button("📥 Download PDF Report"):
-        pdf_bytes = _generate_pdf_report(data)
-        st.download_button("⬇ Save PDF", data=pdf_bytes,
-                           file_name=f"LedgerLens_{co.replace(' ','_')}_{yr}.pdf",
-                           mime="application/pdf")
+    # Pre-generate PDF so download_button works in a single click
+    if f"pdf_cache_{co}_{yr}" not in st.session_state:
+        st.session_state[f"pdf_cache_{co}_{yr}"] = _generate_pdf_report(data)
+    pdf_bytes = st.session_state[f"pdf_cache_{co}_{yr}"]
+    st.download_button(
+        "📥 Download PDF Report",
+        data=pdf_bytes,
+        file_name=f"LedgerLens_{co.replace(' ','_')}_{yr}.pdf",
+        mime="application/pdf",
+    )
 
 
 def _render_review_queue():
@@ -1623,10 +1628,12 @@ def _render_settings():
                           value=os.getenv("ANTHROPIC_API_KEY", ""))
 
     if st.button("Save to .env"):
-        with open(".env", "w") as f:
+        _env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env")
+        _env_path = os.path.normpath(_env_path)
+        with open(_env_path, "w") as f:
             f.write(f"OPENAI_API_KEY={oai}\nANTHROPIC_API_KEY={anth}\n"
                     f"DATABASE_URL={os.getenv('DATABASE_URL','sqlite:///./ledgerlens.db')}\n")
-        st.success("Saved to .env — restart the app to apply.")
+        st.success(f"Saved to {_env_path} — restart the app to apply.")
 
     st.divider()
     st.markdown("### Feature Weights")

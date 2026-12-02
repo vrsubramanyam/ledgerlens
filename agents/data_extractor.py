@@ -581,6 +581,19 @@ def run_data_extractor(company: str, year: int, status_callback=None,
         financials = fetch_yfinance(company, year, log)
         if financials:
             source_label = "Yahoo Finance (yfinance)"
+            # Sanity-check revenue: yFinance sometimes returns scaled/wrong values for NSE tickers.
+            # For Indian large-caps, revenue < 5,000 Cr is almost certainly a unit error.
+            # In that case, let GPT-4o supply correct quantitative figures too.
+            rev = financials.get("revenue_t", 0) or 0
+            if rev < 5000:
+                log(f"  [yFinance] ⚠️  revenue_t=₹{rev:,.0f} Cr looks too small — overriding with GPT-4o quantitative data...")
+                log(f"🤖 GPT-4o correcting financials (yFinance unit error)...")
+                gpt_full = fetch_gpt4o(company, year, log=log)
+                if gpt_full and (gpt_full.get("revenue_t") or 0) > rev:
+                    financials.update(gpt_full)
+                    source_label = "GPT-4o (yFinance unit-corrected)"
+                else:
+                    log(f"  [yFinance] GPT-4o override returned no better data — keeping yFinance values")
             # yFinance gives real numbers but no qualitative text — add via GPT-4o
             if not financials.get("auditor_text"):
                 log(f"🤖 GPT-4o adding qualitative analysis (auditor/MD&A)...")
