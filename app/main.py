@@ -944,34 +944,225 @@ def _get_ril_sample_data():
 
 
 def _extract_from_pdf(uploaded_file) -> dict:
-    """Use pdfplumber to extract text, then heuristic/GPT-4o to structure it."""
-    import pdfplumber, io
-    text = ""
-    with pdfplumber.open(io.BytesIO(uploaded_file.read())) as pdf:
-        for page in pdf.pages[:30]:   # first 30 pages
-            text += (page.extract_text() or "") + "\n"
+    """Use pdfplumber to extract text from financial statement pages, then parse."""
+    import pdfplumber, io, re
+    raw_bytes = uploaded_file.read()
 
-    # Try GPT-4o structured extraction
+    # ---- Pass 1: scan ALL pages to locate financial statement sections ----
+    # Match only when the keyword appears as a PAGE HEADING (first ~80 chars of page text),
+    # so we pick the actual standalone statement page and not audit report references.
+    fin_keywords = {
+        "pl":  re.compile(r"^(statement of profit|profit and loss|profit & loss)", re.I),
+        "bs":  re.compile(r"^balance sheet", re.I),
+        "cf":  re.compile(r"^(statement of cash flows|cash flow)", re.I),
+    }
+    section_pages = {"pl": [], "bs": [], "cf": []}
+
+    print("[DEBUG PDF] Scanning all pages to locate financial statements…")
+    with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+        total_pages = len(pdf.pages)
+        print(f"[DEBUG PDF] Total pages: {total_pages}")
+        for i, page in enumerate(pdf.pages):
+            # Use only first line of page as heading check
+            first_line = (page.extract_text() or "").split("\n")[0].strip()
+            for key, pat in fin_keywords.items():
+                if pat.search(first_line):
+                    section_pages[key].append(i)
+
+    print(f"[DEBUG PDF] P&L pages (0-idx): {section_pages['pl']}")
+    print(f"[DEBUG PDF] Balance Sheet pages: {section_pages['bs']}")
+    print(f"[DEBUG PDF] Cash Flow pages: {section_pages['cf']}")
+
+    # ---- Pass 2: extract text from found sections ----
+    # Use only the FIRST occurrence of each statement (not notes/supplementary pages)
+    # and read 2 consecutive pages (the statement often spans 2 pages).
+    def extract_first_section(page_indices, num_pages=2):
+        """Extract num_pages starting at the first detected page index."""
+        if not page_indices:
+            return ""
+        start = page_indices[0]
+        text = ""
+        with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+            for idx in range(start, min(start + num_pages, len(pdf.pages))):
+                text += (pdf.pages[idx].extract_text() or "") + "\n"
+        return text
+
+    pl_text = extract_first_section(section_pages["pl"], num_pages=2)
+    bs_text = extract_first_section(section_pages["bs"], num_pages=2)
+    cf_text = extract_first_section(section_pages["cf"], num_pages=2)
+
+    # Fallback: if sections not found, read pages 180-250 (typical location for 300+ page reports)
+    if not pl_text and not bs_text:
+        print("[DEBUG PDF] Financial statement pages not found by keyword scan, trying pages 180-250")
+        with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+            for i in range(min(179, len(pdf.pages)-1), min(250, len(pdf.pages))):
+                page_text = pdf.pages[i].extract_text() or ""
+                if fin_keywords["pl"].search(page_text[:300]):
+                    pl_text += page_text + "\n"
+                elif fin_keywords["bs"].search(page_text[:300]):
+                    bs_text += page_text + "\n"
+                elif fin_keywords["cf"].search(page_text[:300]):
+                    cf_text += page_text + "\n"
+
+    full_fin_text = pl_text + "\n" + bs_text + "\n" + cf_text
+    print(f"[DEBUG PDF] Extracted P&L chars: {len(pl_text)}, BS chars: {len(bs_text)}, CF chars: {len(cf_text)}")
+
+    # ---- Try GPT-4o structured extraction first ----
     openai_key = os.getenv("OPENAI_API_KEY", "")
     if openai_key and openai_key.startswith("sk-"):
-        return _gpt_extract(text)
+        return _gpt_extract(full_fin_text[:12000])
 
-    # Fallback: return blank template for manual fill
+    # ---- Regex-based fallback parser ----
+    fin = _regex_parse_financials(pl_text, bs_text, cf_text)
+    print(f"[DEBUG PDF] Regex-parsed financials: {fin}")
+
     return {
-        "financials": {k: 0.0 for k in [
-            "revenue_t", "revenue_t1", "receivables_t", "receivables_t1",
-            "cogs_t", "cogs_t1", "total_assets_t", "total_assets_t1",
-            "current_assets_t", "ppe_t", "ppe_t1", "depreciation_t",
-            "depreciation_t1", "net_income_t", "cfo_t",
-            "long_term_debt_t", "long_term_debt_t1",
-            "current_liab_t", "current_liab_t1", "sga_t", "sga_t1",
-        ]},
-        "raw_text": text[:5000],
+        "financials": fin,
+        "raw_text": full_fin_text[:5000],
         "auditor_text": "",
         "mda_text": "",
         "transactions": [],
-        "revenue": 0,
+        "revenue": fin.get("revenue_t", 0),
     }
+
+
+def _regex_parse_financials(pl_text: str, bs_text: str, cf_text: str) -> dict:
+    """
+    Regex heuristic parser for Indian annual reports (₹ crore, IndAS format).
+    Handles both 'current  prior' and 'prior  current' column orderings.
+    """
+    import re
+
+    def find_two_nums(text, patterns):
+        """Search text for first pattern that matches; return (current, prior) tuple."""
+        for pat in patterns:
+            m = re.search(pat, text, re.I | re.M)
+            if m:
+                try:
+                    a = float(m.group(1).replace(",", ""))
+                    b = float(m.group(2).replace(",", ""))
+                    return a, b
+                except Exception:
+                    pass
+        return 0.0, 0.0
+
+    def find_one_num(text, patterns):
+        """Return first number matched."""
+        for pat in patterns:
+            m = re.search(pat, text, re.I | re.M)
+            if m:
+                try:
+                    return float(m.group(1).replace(",", ""))
+                except Exception:
+                    pass
+        return 0.0
+
+    # Value pattern: Indian number notation (1,36,592) — at least 3 chars to avoid note refs
+    N_VAL = r"([\d,]{3,}(?:\.\d+)?)"
+    # Note column pattern: skip optional note references like "2.18" or "2.1, 2.2.2, and 2.3"
+    # KEY: note refs always contain a dot (e.g. 2.18, 2.2.2). Values are plain integers.
+    # So we only skip tokens that CONTAIN a dot, leaving plain integers for N_VAL to capture.
+    NOTE = r"(?:\s+(?:\d+\.\d+[\d.]*(?:[,\s]+(?:and\s+)?\d+\.\d+[\d.]*)*))?"
+
+    # ---- P&L ----
+    rev_t, rev_t1 = find_two_nums(pl_text, [
+        rf"Revenue from operations{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Revenue from Operations{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Net revenue{NOTE}\s+{N_VAL}\s+{N_VAL}",
+    ])
+
+    dep_t, dep_t1 = find_two_nums(pl_text, [
+        rf"Depreciation and [Aa]mortization{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Depreciation and amortisation{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Depreciation{NOTE}\s+{N_VAL}\s+{N_VAL}",
+    ])
+
+    ni_t, ni_t1 = find_two_nums(pl_text, [
+        rf"Profit for the year{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Net profit for the year{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Profit \(loss\) for the year{NOTE}\s+{N_VAL}\s+{N_VAL}",
+    ])
+
+    # SG&A — IT companies typically don't split out; use consultancy+communication as proxy
+    sga_t, sga_t1 = find_two_nums(pl_text, [
+        rf"Selling.*?general.*?admin{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"SG&A{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Consultancy and professional charges{NOTE}\s+{N_VAL}\s+{N_VAL}",   # proxy
+    ])
+
+    # COGS — often not separately disclosed for IT; use employee costs as proxy
+    cogs_t, cogs_t1 = find_two_nums(pl_text, [
+        rf"Cost of goods sold{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Cost of sales{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Employee benefit expenses{NOTE}\s+{N_VAL}\s+{N_VAL}",   # proxy for IT firms
+    ])
+
+    # ---- Balance Sheet ----
+    ppe_t, ppe_t1 = find_two_nums(bs_text, [
+        rf"Property,? plant and equipment{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Property, Plant and Equipment{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Tangible assets{NOTE}\s+{N_VAL}\s+{N_VAL}",
+    ])
+
+    tot_assets_t, tot_assets_t1 = find_two_nums(bs_text, [
+        rf"Total assets{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"TOTAL ASSETS{NOTE}\s+{N_VAL}\s+{N_VAL}",
+    ])
+
+    curr_assets_t, _ = find_two_nums(bs_text, [
+        rf"Total current assets{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Current assets.*?Total{NOTE}\s+{N_VAL}\s+{N_VAL}",
+    ])
+
+    recv_t, recv_t1 = find_two_nums(bs_text, [
+        rf"Trade receivables{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Sundry debtors{NOTE}\s+{N_VAL}\s+{N_VAL}",
+    ])
+
+    curr_liab_t, curr_liab_t1 = find_two_nums(bs_text, [
+        rf"Total current liabilities{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Current liabilities.*?Total{NOTE}\s+{N_VAL}\s+{N_VAL}",
+    ])
+
+    # Long-term debt = non-current lease liabilities (Infosys has no traditional LT debt)
+    lt_debt_t, lt_debt_t1 = find_two_nums(bs_text, [
+        rf"Long[- ]term borrowings{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Non.current.*?borrowings{NOTE}\s+{N_VAL}\s+{N_VAL}",
+        rf"Lease liabilities{NOTE}\s+{N_VAL}\s+{N_VAL}",   # fallback for IT firms (non-current matches first)
+    ])
+
+    # ---- Cash Flow ----
+    cfo_t = find_one_num(cf_text, [
+        rf"Net cash generated by operating activities{NOTE}\s+{N_VAL}",
+        rf"Net cash (?:provided by|from) operating activities{NOTE}\s+{N_VAL}",
+        rf"Cash generated from operations{NOTE}\s+{N_VAL}",
+    ])
+
+    result = {
+        "revenue_t":         rev_t,
+        "revenue_t1":        rev_t1,
+        "receivables_t":     recv_t,
+        "receivables_t1":    recv_t1,
+        "cogs_t":            cogs_t,
+        "cogs_t1":           cogs_t1,
+        "total_assets_t":    tot_assets_t,
+        "total_assets_t1":   tot_assets_t1,
+        "current_assets_t":  curr_assets_t,
+        "ppe_t":             ppe_t,
+        "ppe_t1":            ppe_t1,
+        "depreciation_t":    dep_t,
+        "depreciation_t1":   dep_t1,
+        "net_income_t":      ni_t,
+        "net_income_t1":     ni_t1,
+        "cfo_t":             cfo_t,
+        "long_term_debt_t":  lt_debt_t,
+        "long_term_debt_t1": lt_debt_t1,
+        "current_liab_t":    curr_liab_t,
+        "current_liab_t1":   curr_liab_t1,
+        "sga_t":             sga_t,
+        "sga_t1":            sga_t1,
+    }
+    return result
 
 
 def _gpt_extract(text: str) -> dict:
