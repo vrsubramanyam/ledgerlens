@@ -956,9 +956,19 @@ def _extract_from_pdf(uploaded_file) -> dict:
         "bs":  re.compile(r"^balance sheet", re.I),
         "cf":  re.compile(r"^(statement of cash flows|cash flow)", re.I),
     }
-    section_pages = {"pl": [], "bs": [], "cf": []}
+    # Auditor report: heading detection (first line of page)
+    auditor_kw = re.compile(
+        r"^(independent auditor|auditor.s report|report on the audit|report of the statutory auditor)", re.I
+    )
+    # MD&A: management discussion or directors' report as heading
+    mda_kw = re.compile(
+        r"^(management.s discussion|management discussion|directors. report|board.s report|"
+        r"management report|discussion and analysis)", re.I
+    )
 
-    print("[DEBUG PDF] Scanning all pages to locate financial statements…")
+    section_pages = {"pl": [], "bs": [], "cf": [], "auditor": [], "mda": []}
+
+    print("[DEBUG PDF] Scanning all pages to locate financial statements, auditor report, and MD&A…")
     with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
         total_pages = len(pdf.pages)
         print(f"[DEBUG PDF] Total pages: {total_pages}")
@@ -968,10 +978,16 @@ def _extract_from_pdf(uploaded_file) -> dict:
             for key, pat in fin_keywords.items():
                 if pat.search(first_line):
                     section_pages[key].append(i)
+            if auditor_kw.search(first_line):
+                section_pages["auditor"].append(i)
+            if mda_kw.search(first_line):
+                section_pages["mda"].append(i)
 
     print(f"[DEBUG PDF] P&L pages (0-idx): {section_pages['pl']}")
     print(f"[DEBUG PDF] Balance Sheet pages: {section_pages['bs']}")
     print(f"[DEBUG PDF] Cash Flow pages: {section_pages['cf']}")
+    print(f"[DEBUG PDF] Auditor report pages: {section_pages['auditor']}")
+    print(f"[DEBUG PDF] MD&A pages: {section_pages['mda']}")
 
     # ---- Pass 2: extract text from found sections ----
     # Use only the FIRST occurrence of each statement (not notes/supplementary pages)
@@ -990,6 +1006,11 @@ def _extract_from_pdf(uploaded_file) -> dict:
     pl_text = extract_first_section(section_pages["pl"], num_pages=2)
     bs_text = extract_first_section(section_pages["bs"], num_pages=2)
     cf_text = extract_first_section(section_pages["cf"], num_pages=2)
+    # Auditor report: extract up to 4 pages (Indian auditor reports are 3-5 pages)
+    auditor_text = extract_first_section(section_pages["auditor"], num_pages=4)
+    # MD&A / Directors' Report: extract up to 6 pages
+    mda_text = extract_first_section(section_pages["mda"], num_pages=6)
+    print(f"[DEBUG PDF] Auditor text chars: {len(auditor_text)}, MD&A text chars: {len(mda_text)}")
 
     # Fallback: if sections not found, read pages 180-250 (typical location for 300+ page reports)
     if not pl_text and not bs_text:
@@ -1010,17 +1031,25 @@ def _extract_from_pdf(uploaded_file) -> dict:
     # ---- Try GPT-4o structured extraction first ----
     openai_key = os.getenv("OPENAI_API_KEY", "")
     if openai_key and openai_key.startswith("sk-"):
-        return _gpt_extract(full_fin_text[:12000])
+        result = _gpt_extract(full_fin_text[:12000])
+        # Inject auditor + MD&A text extracted from PDF so F8/F9 get real input
+        result["auditor_text"] = auditor_text[:8000]
+        result["mda_text"] = mda_text[:8000]
+        print(f"[DEBUG PDF] GPT path: auditor_text={len(auditor_text)} chars, mda_text={len(mda_text)} chars")
+        return result
 
     # ---- Regex-based fallback parser ----
     fin = _regex_parse_financials(pl_text, bs_text, cf_text)
     print(f"[DEBUG PDF] Regex-parsed financials: {fin}")
 
+    print(f"[DEBUG PDF] auditor_text preview: {auditor_text[:200]!r}")
+    print(f"[DEBUG PDF] mda_text preview: {mda_text[:200]!r}")
+
     return {
         "financials": fin,
         "raw_text": full_fin_text[:5000],
-        "auditor_text": "",
-        "mda_text": "",
+        "auditor_text": auditor_text[:8000],   # F8 uses up to ~8k chars
+        "mda_text": mda_text[:8000],           # F9 uses up to ~8k chars
         "transactions": [],
         "revenue": fin.get("revenue_t", 0),
     }
