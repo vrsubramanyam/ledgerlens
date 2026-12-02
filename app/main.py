@@ -183,6 +183,27 @@ def _tab_pdf_upload(use_sample=False):
         help="Upload the company's annual report. GPT-4o will extract key financials."
     )
 
+    # Ticker for yFinance historical supplement (PDF mode only)
+    ticker_col1, ticker_col2 = st.columns([2, 3])
+    with ticker_col1:
+        yf_ticker = st.text_input(
+            "NSE Ticker (optional)",
+            value="",
+            placeholder="e.g. INFY.NS, TCS.NS, RELIANCE.NS",
+            help=(
+                "Enter the NSE ticker symbol (e.g. INFY.NS) to automatically fetch "
+                "3–4 years of historical data from Yahoo Finance. This gives F5 Temporal "
+                "Anomaly a full trend series instead of just the 2 years in the PDF, "
+                "making the score more accurate."
+            )
+        )
+    with ticker_col2:
+        st.caption(
+            "💡 **Why enter a ticker?** The PDF has 2 years of data. F5 (Temporal Anomaly) "
+            "needs 3+ years to detect trends. With a ticker, historical years are fetched "
+            "automatically — no extra PDFs needed."
+        )
+
     if use_sample:
         st.info("📌 Using RIL FY2025 sample data — no PDF needed for demo.")
 
@@ -193,6 +214,10 @@ def _tab_pdf_upload(use_sample=False):
                 fin_data = _get_ril_sample_data()
             else:
                 fin_data = _extract_from_pdf(uploaded)
+                # Inject ticker so _run_all_features can fetch yFinance history for F5
+                fin_data["ticker"] = yf_ticker.strip().upper() if yf_ticker.strip() else ""
+                if fin_data["ticker"]:
+                    print(f"[DEBUG] PDF mode ticker set: {fin_data['ticker']}")
 
             # Store in session for review gate
             run_id = str(uuid.uuid4())
@@ -1223,9 +1248,82 @@ If a value is not found, use 0. All values in ₹ crore. Only return JSON."""
             "transactions": [], "revenue": fin.get("revenue_t", 0)}
 
 
+def _build_fin_series_from_pdf(f: dict, ticker: str = "") -> list:
+    """
+    Build a multi-year time series for F5 from PDF financials + yFinance history.
+    PDF gives us t (current) and t1 (prior year).
+    yFinance fills in t2, t3, t4 for trend context.
+    Returns list of dicts oldest-first, as expected by f5_anomaly.compute().
+    """
+    # Year t (current) and t1 (prior) from PDF
+    yr_t = {
+        "revenue":       f.get("revenue_t", 0),
+        "revenue_prev":  f.get("revenue_t1", 0),
+        "cogs":          f.get("cogs_t", 0),
+        "net_income":    f.get("net_income_t", 0),
+        "total_assets":  f.get("total_assets_t", 0),
+        "equity":        max(f.get("total_assets_t", 1) - f.get("long_term_debt_t", 0) - f.get("current_liab_t", 0), 1),
+        "total_debt":    f.get("long_term_debt_t", 0),
+        "current_assets": f.get("current_assets_t", 0),
+        "current_liab":  f.get("current_liab_t", 0),
+        "receivables":   f.get("receivables_t", 0),
+    }
+    yr_t1 = {
+        "revenue":       f.get("revenue_t1", 0),
+        "revenue_prev":  f.get("revenue_t1", 0),  # t2 not available from PDF
+        "cogs":          f.get("cogs_t1", 0),
+        "net_income":    f.get("net_income_t1", f.get("net_income_t", 0)),
+        "total_assets":  f.get("total_assets_t1", 0),
+        "equity":        max(f.get("total_assets_t1", 1) - f.get("long_term_debt_t1", 0) - f.get("current_liab_t1", 0), 1),
+        "total_debt":    f.get("long_term_debt_t1", 0),
+        "current_assets": f.get("current_assets_t", 0),  # t1 not always available
+        "current_liab":  f.get("current_liab_t1", 0),
+        "receivables":   f.get("receivables_t1", 0),
+    }
+
+    series = [yr_t1, yr_t]  # 2 years from PDF
+
+    # Try to extend with yFinance historical data (t2, t3, t4)
+    if ticker:
+        try:
+            import yfinance as yf
+            import datetime
+            stock = yf.Ticker(ticker)
+            inc = stock.financials        # columns are year-end dates, latest first
+            bal = stock.balance_sheet
+            if inc is not None and not inc.empty and bal is not None and not bal.empty:
+                # We want years older than t1 (the PDF's prior year)
+                # yFinance gives up to 4 years; take columns beyond index 1 (t and t1 already covered)
+                for col_idx in range(2, min(4, inc.shape[1])):
+                    try:
+                        rev  = float(inc.loc["Total Revenue", inc.columns[col_idx]]) / 1e7   # → crore
+                        rev_p= float(inc.loc["Total Revenue", inc.columns[min(col_idx+1, inc.shape[1]-1)]]) / 1e7
+                        ni   = float(inc.loc["Net Income", inc.columns[col_idx]]) / 1e7
+                        cogs_row = "Cost Of Revenue" if "Cost Of Revenue" in inc.index else "Total Expenses"
+                        cogs = float(inc.loc[cogs_row, inc.columns[col_idx]]) / 1e7 if cogs_row in inc.index else rev * 0.6
+                        ta   = float(bal.loc["Total Assets", bal.columns[col_idx]]) / 1e7
+                        cl   = float(bal.loc["Current Liabilities", bal.columns[col_idx]]) / 1e7 if "Current Liabilities" in bal.index else ta * 0.2
+                        ca   = float(bal.loc["Current Assets", bal.columns[col_idx]]) / 1e7 if "Current Assets" in bal.index else ta * 0.3
+                        rec  = float(bal.loc["Accounts Receivable", bal.columns[col_idx]]) / 1e7 if "Accounts Receivable" in bal.index else rev * 0.2
+                        td   = float(bal.loc["Long Term Debt", bal.columns[col_idx]]) / 1e7 if "Long Term Debt" in bal.index else 0
+                        eq   = max(ta - td - cl, 1)
+                        yr_hist = {"revenue": rev, "revenue_prev": rev_p, "cogs": cogs,
+                                   "net_income": ni, "total_assets": ta, "equity": eq,
+                                   "total_debt": td, "current_assets": ca,
+                                   "current_liab": cl, "receivables": rec}
+                        series.insert(0, yr_hist)   # prepend (oldest first)
+                        print(f"[DEBUG F5] Added yFinance historical year col_idx={col_idx}: rev={rev:.0f} Cr")
+                    except Exception as ye:
+                        print(f"[DEBUG F5] yFinance col {col_idx} error: {ye}")
+            print(f"[DEBUG F5] Time series length after yFinance: {len(series)} years")
+        except Exception as e:
+            print(f"[DEBUG F5] yFinance historical fetch failed: {e}")
+
+    return series
+
+
 def _run_all_features(fin_data: dict) -> dict:
     from models import f4_beneish, f5_anomaly, f6_peer, f7_network, f8_auditor_nlp, f9_mda_tone
-    from models.f5_anomaly import RIL_SERIES
     from models.f6_peer import SAMPLE_PEERS, RIL_COMPANY
 
     f = fin_data.get("financials", {})
@@ -1237,7 +1335,27 @@ def _run_all_features(fin_data: dict) -> dict:
         results["f4"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
 
     try:
-        results["f5"] = f5_anomaly.compute(RIL_SERIES)
+        # Build real time series: PDF gives t and t1; yFinance fills t2/t3/t4
+        ticker = fin_data.get("ticker", "")
+        fin_series = _build_fin_series_from_pdf(f, ticker)
+        print(f"[DEBUG F5] fin_series years={len(fin_series)}, ticker={ticker!r}")
+        if len(fin_series) >= 3:
+            results["f5"] = f5_anomaly.compute(fin_series)
+        else:
+            # Only 2 years — not enough for IsolationForest; compute ratio-based score instead
+            rev_growth = (f.get("revenue_t", 1) - f.get("revenue_t1", 1)) / max(f.get("revenue_t1", 1), 1)
+            asset_growth = (f.get("total_assets_t", 1) - f.get("total_assets_t1", 1)) / max(f.get("total_assets_t1", 1), 1)
+            recv_growth = (f.get("receivables_t", 0) - f.get("receivables_t1", 0)) / max(f.get("receivables_t1", 1), 1)
+            # Red flag: receivables growing much faster than revenue
+            recv_vs_rev = recv_growth - rev_growth
+            score = min(max(recv_vs_rev * 100 + 30, 10), 70)
+            print(f"[DEBUG F5] 2-year fallback: rev_growth={rev_growth:.2%} recv_growth={recv_growth:.2%} score={score:.1f}")
+            results["f5"] = type("R", (), {
+                "normalised": score,
+                "detail": f"2-year data only. Rev growth {rev_growth:.1%}, Recv growth {recv_growth:.1%}.",
+                "flags": ["⚠ Limited to 2 years — upload older PDFs or use Agent mode for full trend analysis"],
+                "is_anomaly": recv_vs_rev > 0.05,
+            })()
     except Exception as e:
         results["f5"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
 
@@ -1246,13 +1364,15 @@ def _run_all_features(fin_data: dict) -> dict:
             "gross_margin": (f.get("revenue_t",1) - f.get("cogs_t",0)) / max(f.get("revenue_t",1),1),
             "net_margin":   f.get("net_income_t",0) / max(f.get("revenue_t",1),1),
             "roa":          f.get("net_income_t",0) / max(f.get("total_assets_t",1),1),
-            "debt_to_equity": 0.42, "current_ratio": 1.45,
+            "debt_to_equity": f.get("long_term_debt_t",0) / max(f.get("total_assets_t",1) - f.get("long_term_debt_t",0) - f.get("current_liab_t",0), 1),
+            "current_ratio": f.get("current_assets_t",1) / max(f.get("current_liab_t",1),1),
             "revenue_growth": (f.get("revenue_t",1) - f.get("revenue_t1",1)) / max(f.get("revenue_t1",1),1),
             "receivables_days": f.get("receivables_t",0) / max(f.get("revenue_t",1)/365,1),
         }
         results["f6"] = f6_peer.compute(co_ratios, SAMPLE_PEERS)
     except Exception as e:
         results["f6"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
+
 
     try:
         txns = fin_data.get("transactions", [])
