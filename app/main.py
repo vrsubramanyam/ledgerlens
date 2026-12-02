@@ -192,25 +192,113 @@ def _tab_pdf_upload(use_sample=False):
         if len(uploaded_files) == 1:
             st.info("💡 Upload 2–3 years of annual reports for more accurate trend analysis, or enter an NSE ticker below to auto-fetch historical data.")
 
-    # Ticker for yFinance historical supplement
+    # ── NSE Ticker lookup with suggestions ───────────────────────────────────
+    # Common NSE-listed companies: (Display Name, NSE ticker suffix .NS)
+    _NSE_COMPANIES = [
+        ("Infosys",                  "INFY.NS"),
+        ("TCS",                      "TCS.NS"),
+        ("Wipro",                    "WIPRO.NS"),
+        ("HCL Technologies",         "HCLTECH.NS"),
+        ("Tech Mahindra",            "TECHM.NS"),
+        ("Reliance Industries",      "RELIANCE.NS"),
+        ("HDFC Bank",                "HDFCBANK.NS"),
+        ("ICICI Bank",               "ICICIBANK.NS"),
+        ("State Bank of India",      "SBIN.NS"),
+        ("Axis Bank",                "AXISBANK.NS"),
+        ("Kotak Mahindra Bank",      "KOTAKBANK.NS"),
+        ("Bajaj Finance",            "BAJFINANCE.NS"),
+        ("Larsen & Toubro",          "LT.NS"),
+        ("ITC",                      "ITC.NS"),
+        ("Hindustan Unilever",       "HINDUNILVR.NS"),
+        ("Asian Paints",             "ASIANPAINT.NS"),
+        ("Maruti Suzuki",            "MARUTI.NS"),
+        ("Tata Motors",              "TATAMOTORS.NS"),
+        ("Tata Steel",               "TATASTEEL.NS"),
+        ("NTPC",                     "NTPC.NS"),
+        ("Power Grid",               "POWERGRID.NS"),
+        ("Sun Pharma",               "SUNPHARMA.NS"),
+        ("Dr Reddy's",               "DRREDDY.NS"),
+        ("Cipla",                    "CIPLA.NS"),
+        ("Adani Ports",              "ADANIPORTS.NS"),
+        ("Adani Enterprises",        "ADANIENT.NS"),
+        ("JSW Steel",                "JSWSTEEL.NS"),
+        ("Bharti Airtel",            "BHARTIARTL.NS"),
+        ("Nestle India",             "NESTLEIND.NS"),
+        ("Titan Company",            "TITAN.NS"),
+        ("Ultratech Cement",         "ULTRACEMCO.NS"),
+        ("Mahindra & Mahindra",      "M&M.NS"),
+        ("Bajaj Auto",               "BAJAJ-AUTO.NS"),
+        ("Hero MotoCorp",            "HEROMOTOCO.NS"),
+        ("IndusInd Bank",            "INDUSINDBK.NS"),
+        ("Tata Consultancy Services","TCS.NS"),
+        ("Mphasis",                  "MPHASIS.NS"),
+        ("Persistent Systems",       "PERSISTENT.NS"),
+        ("Coforge",                  "COFORGE.NS"),
+        ("LTIMindtree",              "LTIM.NS"),
+    ]
+    _ticker_map = {name.lower(): tick for name, tick in _NSE_COMPANIES}
+    _all_labels = [f"{name} ({tick})" for name, tick in _NSE_COMPANIES]
+
     ticker_col1, ticker_col2 = st.columns([2, 3])
     with ticker_col1:
-        yf_ticker = st.text_input(
-            "NSE Ticker (optional)",
+        ticker_search = st.text_input(
+            "NSE Ticker / Company Name (optional)",
             value="",
-            placeholder="e.g. INFY.NS, TCS.NS, RELIANCE.NS",
+            placeholder="Type company name or ticker e.g. Infosys, INFY",
             help=(
-                "Enter the NSE ticker symbol to automatically fetch historical data "
-                "from Yahoo Finance. Combined with your PDFs, this gives F5 Temporal "
-                "Anomaly a full 4–5 year trend series for accurate scoring."
-            )
+                "Start typing a company name or NSE ticker. "
+                "Select from suggestions or type the full ticker (e.g. INFY.NS)."
+            ),
+            key="ticker_search_input"
         )
+
+        # Filter suggestions based on input
+        yf_ticker = ""
+        if ticker_search.strip():
+            q = ticker_search.strip().lower()
+            # Check if it's a direct ticker match (has .NS suffix or all caps)
+            direct = ticker_search.strip().upper()
+            if not direct.endswith(".NS"):
+                direct = direct + ".NS"
+
+            # Find matching companies
+            matches = [
+                (name, tick) for name, tick in _NSE_COMPANIES
+                if q in name.lower() or q in tick.lower()
+            ]
+
+            if matches:
+                st.caption(f"🔍 {len(matches)} match(es) found:")
+                selected_label = st.selectbox(
+                    "Select company",
+                    options=["— select —"] + [f"{n} ({t})" for n, t in matches],
+                    label_visibility="collapsed",
+                    key="ticker_select"
+                )
+                if selected_label != "— select —":
+                    yf_ticker = selected_label.split("(")[-1].rstrip(")")
+                    st.success(f"✅ Ticker set: **{yf_ticker}**")
+                else:
+                    # Allow manual entry as fallback
+                    yf_ticker = direct if ticker_search.strip() else ""
+            else:
+                # No match in list — treat input as a manual ticker entry
+                yf_ticker = direct
+                # Validate by checking format
+                if yf_ticker.endswith(".NS") and len(yf_ticker) > 3:
+                    st.info(f"🔎 Using ticker: **{yf_ticker}** (not in suggestions list — will validate on fetch)")
+                else:
+                    st.warning("⚠️ No matching company found. Try the full NSE ticker (e.g. INFY.NS)")
+                    yf_ticker = ""
+
     with ticker_col2:
         st.caption(
             "💡 **Best accuracy:** Upload 2–3 years of PDFs **or** enter a ticker. "
             "Either gives F5 (Temporal Anomaly) the multi-year trend it needs. "
             "Both together is best."
         )
+        if yf_ticker:
+            st.caption(f"📡 Will fetch historical data for **{yf_ticker}** from Yahoo Finance.")
 
     if use_sample:
         st.info("📌 Using RIL FY2025 sample data — no PDF needed for demo.")
