@@ -8,9 +8,10 @@ numpy>=1.26.0
 scikit-learn>=1.4.0
 scipy>=1.12.0
 
-# ── Deep Learning (F8 FinBERT) ────────────────────────────────────────────────
-torch>=2.1.0
-transformers>=4.38.0
+# ── Deep Learning (F8 FinBERT) — optional, too heavy for Streamlit Cloud free tier
+# Uncomment locally if you want real FinBERT scoring; cloud uses keyword fallback
+# torch>=2.1.0
+# transformers>=4.38.0
 
 # ── Charts ────────────────────────────────────────────────────────────────────
 plotly>=5.18.0

@@ -28,20 +28,186 @@ from utils.db import init_db, SessionLocal, AnalysisRun, ExtractedData, \
     FeatureScore, FRSResult
 init_db()
 
+# ── Theme definitions ─────────────────────────────────────────────────────────
+_THEMES = {
+    "🌊 Navy & Gold": {
+        "sidebar_bg":   "#0D1B2A",
+        "sidebar_text": "#E8D5A3",
+        "accent":       "#C9A84C",
+        "accent_light": "#F0D080",
+        "nav_hover":    "#1A2E45",
+        "nav_active":   "#C9A84C",
+        "nav_active_text": "#0D1B2A",
+        "header_bg":    "#0D1B2A",
+        "header_text":  "#C9A84C",
+        "card_border":  "#C9A84C",
+        "section_color":"#0D1B2A",
+    },
+    "💜 Deep Purple & Cyan": {
+        "sidebar_bg":   "#1A0533",
+        "sidebar_text": "#C9F0FF",
+        "accent":       "#00BCD4",
+        "accent_light": "#80DEEA",
+        "nav_hover":    "#2D0A52",
+        "nav_active":   "#00BCD4",
+        "nav_active_text": "#1A0533",
+        "header_bg":    "#1A0533",
+        "header_text":  "#00BCD4",
+        "card_border":  "#00BCD4",
+        "section_color":"#1A0533",
+    },
+    "🌿 Charcoal & Emerald": {
+        "sidebar_bg":   "#1C2526",
+        "sidebar_text": "#D4F5E2",
+        "accent":       "#2ECC71",
+        "accent_light": "#82E0AA",
+        "nav_hover":    "#2C3E40",
+        "nav_active":   "#2ECC71",
+        "nav_active_text": "#1C2526",
+        "header_bg":    "#1C2526",
+        "header_text":  "#2ECC71",
+        "card_border":  "#2ECC71",
+        "section_color":"#1C2526",
+    },
+    "🌙 Midnight Blue & White": {
+        "sidebar_bg":   "#0A1628",
+        "sidebar_text": "#E8EDF5",
+        "accent":       "#4A90D9",
+        "accent_light": "#A8C8F0",
+        "nav_hover":    "#152238",
+        "nav_active":   "#4A90D9",
+        "nav_active_text": "#FFFFFF",
+        "header_bg":    "#0A1628",
+        "header_text":  "#4A90D9",
+        "card_border":  "#4A90D9",
+        "section_color":"#0A1628",
+    },
+}
+
+# ── Theme init ────────────────────────────────────────────────────────────────
+if "theme_name" not in st.session_state:
+    st.session_state["theme_name"] = "🌊 Navy & Gold"
+_T = _THEMES[st.session_state["theme_name"]]
+
 # ── Styling ───────────────────────────────────────────────────────────────────
-st.markdown("""
+st.markdown(f"""
 <style>
-.metric-card {
+/* ── Sidebar ── */
+[data-testid="stSidebar"] {{
+    background: {_T['sidebar_bg']} !important;
+    border-right: 1px solid {_T['accent']}33;
+}}
+[data-testid="stSidebar"] * {{
+    color: {_T['sidebar_text']} !important;
+}}
+[data-testid="stSidebar"] .stCaption,
+[data-testid="stSidebar"] .stCaption * {{
+    color: {_T['sidebar_text']}99 !important;
+}}
+
+/* ── Sidebar brand ── */
+.ll-brand {{
+    display: flex; align-items: center; gap: 10px;
+    padding: 4px 0 12px 0;
+    border-bottom: 1px solid {_T['accent']}44;
+    margin-bottom: 8px;
+}}
+.ll-brand-icon {{ font-size: 2rem; }}
+.ll-brand-name {{
+    font-size: 1.3rem; font-weight: 800;
+    color: {_T['accent']} !important; letter-spacing: 1px;
+}}
+.ll-brand-sub {{
+    font-size: 0.65rem; color: {_T['sidebar_text']}88 !important;
+    letter-spacing: 0.5px; text-transform: uppercase;
+}}
+
+/* ── Nav buttons ── */
+.ll-nav-btn {{
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 14px; border-radius: 8px;
+    cursor: pointer; margin: 2px 0;
+    font-size: 0.9rem; font-weight: 500;
+    color: {_T['sidebar_text']} !important;
+    transition: all 0.2s;
+    text-decoration: none;
+}}
+.ll-nav-btn:hover {{
+    background: {_T['nav_hover']} !important;
+    color: {_T['accent_light']} !important;
+}}
+.ll-nav-btn.active {{
+    background: {_T['accent']} !important;
+    color: {_T['nav_active_text']} !important;
+    font-weight: 700;
+}}
+.ll-nav-icon {{ font-size: 1.1rem; width: 20px; text-align: center; }}
+.ll-nav-section {{
+    font-size: 0.65rem; text-transform: uppercase; letter-spacing: 1px;
+    color: {_T['sidebar_text']}55 !important;
+    padding: 12px 14px 4px 14px; font-weight: 600;
+}}
+
+/* ── Hide default radio nav ── */
+[data-testid="stSidebar"] .stRadio {{ display: none !important; }}
+
+/* ── Main content ── */
+.ll-page-header {{
+    background: linear-gradient(135deg, {_T['header_bg']} 0%, {_T['nav_hover']} 100%);
+    border-radius: 12px; padding: 20px 28px; margin-bottom: 24px;
+    border-left: 5px solid {_T['accent']};
+    display: flex; align-items: center; justify-content: space-between;
+}}
+.ll-page-title {{
+    font-size: 1.6rem; font-weight: 800;
+    color: {_T['accent']} !important; margin: 0;
+}}
+.ll-page-sub {{
+    font-size: 0.85rem; color: {_T['sidebar_text']}cc !important; margin: 2px 0 0 0;
+}}
+.ll-badge {{
+    background: {_T['accent']}22; border: 1px solid {_T['accent']}44;
+    border-radius: 20px; padding: 4px 12px;
+    font-size: 0.75rem; color: {_T['accent']} !important; font-weight: 600;
+}}
+
+/* ── Cards ── */
+.metric-card {{
     background: #f8f9fa; border-radius: 10px; padding: 16px;
-    border-left: 4px solid #3FB8AE; margin: 8px 0;
-}
-.frs-gauge-label { font-size: 2.5rem; font-weight: 800; text-align: center; }
-.section-header {
-    font-size: 1.1rem; font-weight: 700; color: #1E2535;
-    border-bottom: 2px solid #3FB8AE; padding-bottom: 4px; margin: 16px 0 8px 0;
-}
-.flag-warning { background:#FFF3CD; border-radius:6px; padding:8px 12px; margin:4px 0; }
-.flag-ok      { background:#D4EDDA; border-radius:6px; padding:8px 12px; margin:4px 0; }
+    border-left: 4px solid {_T['card_border']}; margin: 8px 0;
+}}
+.ll-stat-card {{
+    background: white; border-radius: 10px; padding: 20px;
+    border: 1px solid {_T['accent']}33;
+    border-top: 3px solid {_T['accent']};
+    text-align: center; box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+}}
+.ll-stat-value {{
+    font-size: 2rem; font-weight: 800; color: {_T['section_color']};
+}}
+.ll-stat-label {{
+    font-size: 0.8rem; color: #6c757d; text-transform: uppercase;
+    letter-spacing: 0.5px; margin-top: 4px;
+}}
+
+/* ── Section headers ── */
+.section-header {{
+    font-size: 1.0rem; font-weight: 700; color: {_T['section_color']};
+    border-bottom: 2px solid {_T['card_border']}; padding-bottom: 4px;
+    margin: 16px 0 8px 0;
+}}
+
+/* ── Flags ── */
+.flag-warning {{ background:#FFF3CD; border-radius:6px; padding:8px 12px; margin:4px 0; }}
+.flag-ok      {{ background:#D4EDDA; border-radius:6px; padding:8px 12px; margin:4px 0; }}
+.frs-gauge-label {{ font-size: 2.5rem; font-weight: 800; text-align: center; }}
+
+/* ── Theme selector ── */
+.ll-theme-label {{
+    font-size: 0.65rem; text-transform: uppercase; letter-spacing: 1px;
+    color: {_T['sidebar_text']}55 !important; padding: 8px 14px 4px 14px;
+    font-weight: 600;
+}}
 </style>
 """, unsafe_allow_html=True)
 
@@ -103,27 +269,53 @@ _NSE_COMPANIES = [
 ]
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
+_NAV_ITEMS = [
+    ("🏠", "Home",         "Dashboard & metrics"),
+    ("📤", "New Analysis", "Upload PDF or use Agent"),
+    ("📋", "Review Queue", "Pending analyst reviews"),
+    ("📊", "Run History",  "Past analyses & reports"),
+    ("⚡", "Quick Start",  "Sample analysis walkthrough"),
+    ("⚙️", "Settings",    "Data source & preferences"),
+]
+
+if "page" not in st.session_state:
+    st.session_state["page"] = "Home"
+
 with st.sidebar:
-    st.image("https://img.icons8.com/fluency/96/search-in-cloud.png", width=60)
-    st.markdown("## 🔍 LedgerLens")
-    st.caption("AI-Powered Financial Fraud Detection")
+    # ── Brand ─────────────────────────────────────────────────────────────────
+    st.markdown(f"""
+    <div class="ll-brand">
+        <div class="ll-brand-icon">🔍</div>
+        <div>
+            <div class="ll-brand-name">LedgerLens</div>
+            <div class="ll-brand-sub">AI Fraud Detection · India</div>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    # ── Nav ───────────────────────────────────────────────────────────────────
+    st.markdown('<div class="ll-nav-section">Navigation</div>', unsafe_allow_html=True)
+    for icon, label, _tooltip in _NAV_ITEMS:
+        is_active = st.session_state["page"] == label
+        css_class = "ll-nav-btn active" if is_active else "ll-nav-btn"
+        if st.button(
+            f"{icon}  {label}",
+            key=f"nav_{label}",
+            use_container_width=True,
+            type="primary" if is_active else "secondary",
+        ):
+            st.session_state["page"] = label
+            st.rerun()
+
     st.divider()
 
-    page = st.radio("Navigate", [
-        "🏠 Home",
-        "📤 New Analysis",
-        "📋 Review Queue",
-        "📊 Run History",
-        "⚙️ Settings",
-    ])
-    st.divider()
-
-    # ── Data Source Selector ───────────────────────────────────────────────────
-    st.markdown("#### ⚙️ Data Source")
-    data_source = st.radio(
+    # ── Data Source ───────────────────────────────────────────────────────────
+    st.markdown('<div class="ll-nav-section">Data Source</div>', unsafe_allow_html=True)
+    data_source = st.selectbox(
         "Financial data from:",
         ["Auto", "yFinance", "NSE Direct", "BSE Direct", "SEBI", "GPT-4o only"],
         index=0,
+        label_visibility="collapsed",
         help=(
             "Auto: tries yFinance first, falls back to GPT-4o\n"
             "yFinance: Yahoo Finance — real data, no key needed\n"
@@ -134,11 +326,9 @@ with st.sidebar:
         )
     )
     st.session_state["data_source"] = data_source
-
-    # Show status of selected source
     _src_icons = {
         "Auto": "🔄 Tries all sources",
-        "yFinance": "📈 Real data, free",
+        "yFinance": "📈 Real-time data",
         "NSE Direct": "🏦 NSE metadata",
         "BSE Direct": "🏦 BSE metadata",
         "SEBI": "🏛️ SEBI datasets",
@@ -146,60 +336,111 @@ with st.sidebar:
     }
     st.caption(_src_icons.get(data_source, ""))
 
-    # yFinance install check
-    if data_source in ("Auto", "yFinance"):
-        try:
-            import yfinance  # noqa: F401
-            st.caption("✅ yfinance installed")
-        except ImportError:
-            st.warning("⚠️ Run: `pip install yfinance`")
+    st.divider()
+
+    # ── Theme picker ──────────────────────────────────────────────────────────
+    st.markdown('<div class="ll-nav-section">Theme</div>', unsafe_allow_html=True)
+    chosen_theme = st.selectbox(
+        "Theme",
+        list(_THEMES.keys()),
+        index=list(_THEMES.keys()).index(st.session_state["theme_name"]),
+        label_visibility="collapsed",
+        key="theme_selector",
+    )
+    if chosen_theme != st.session_state["theme_name"]:
+        st.session_state["theme_name"] = chosen_theme
+        st.rerun()
 
     st.divider()
     st.caption("IIT Kanpur · AIPL Programme")
     st.caption("Team: LedgerLens Finance 2")
+
+# ── Page variable (keep backward compat with old radio-based "page") ──────────
+page = "🏠 " + st.session_state["page"] if not st.session_state["page"].startswith("🏠") else st.session_state["page"]
+# Normalise to match old radio keys
+_PAGE_MAP = {
+    "Home":         "🏠 Home",
+    "New Analysis": "📤 New Analysis",
+    "Review Queue": "📋 Review Queue",
+    "Run History":  "📊 Run History",
+    "Quick Start":  "🏠 Home",   # redirect to home with sample
+    "Settings":     "⚙️ Settings",
+}
+page = _PAGE_MAP.get(st.session_state["page"], "🏠 Home")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # PAGE FUNCTIONS
 # ══════════════════════════════════════════════════════════════════════════════
 
 def _render_home():
-    st.title("🔍 LedgerLens")
-    st.subheader("AI-Powered Financial Fraud Detection for Indian Listed Companies")
+    _T = _THEMES[st.session_state.get("theme_name", "🌊 Navy & Gold")]
+    st.markdown(f"""
+    <div class="ll-page-header">
+        <div>
+            <div class="ll-page-title">🔍 LedgerLens</div>
+            <div class="ll-page-sub">AI-Powered Financial Fraud Detection for Indian Listed Companies</div>
+        </div>
+        <div class="ll-badge">IIT Kanpur · AIPL</div>
+    </div>
+    """, unsafe_allow_html=True)
 
+    # ── Stat cards ────────────────────────────────────────────────────────────
     col1, col2, col3, col4 = st.columns(4)
-    with col1:
-        st.metric("Total Analyses", _db_count())
-    with col2:
-        st.metric("High Risk Detected", _db_count_band("High") + _db_count_band("Critical"))
-    with col3:
-        st.metric("Pending Review", _db_count_status("pending"))
-    with col4:
-        st.metric("Features Active", "6 (F4–F9)")
+    stats = [
+        ("Total Analyses",    _db_count(),                                      "📊"),
+        ("High / Critical",   _db_count_band("High") + _db_count_band("Critical"), "🚨"),
+        ("Pending Review",    _db_count_status("pending"),                       "⏳"),
+        ("Models Active",     "6  (F4–F9)",                                     "🤖"),
+    ]
+    for col, (label, value, icon) in zip([col1, col2, col3, col4], stats):
+        with col:
+            st.markdown(f"""
+            <div class="ll-stat-card">
+                <div style="font-size:1.5rem">{icon}</div>
+                <div class="ll-stat-value">{value}</div>
+                <div class="ll-stat-label">{label}</div>
+            </div>
+            """, unsafe_allow_html=True)
 
-    st.divider()
+    st.markdown("<br>", unsafe_allow_html=True)
+
     col_l, col_r = st.columns([2, 1])
     with col_l:
-        st.markdown("### How it works")
+        st.markdown("### How It Works")
         steps = [
-            ("1️⃣ Upload", "Upload annual report PDF or enter financial data manually"),
-            ("2️⃣ Extract", "GPT-4o extracts structured financials from the filing"),
-            ("3️⃣ Review", "Analyst reviews and approves extracted data (Human Gate 1)"),
-            ("4️⃣ Score", "6 AI models run in parallel — F4 Beneish, F5 Anomaly, F6 Peer, F7 Network, F8 Auditor NLP, F9 MD&A Tone"),
-            ("5️⃣ Report", "Fraud Risk Score (0–100) with SHAP explanations and PDF report"),
+            ("1️⃣ Upload",   "Upload annual report PDF or enter data via AI Agent"),
+            ("2️⃣ Extract",  "GPT-4o extracts structured financials from the filing"),
+            ("3️⃣ Review",   "Analyst reviews and approves extracted data (Human Gate)"),
+            ("4️⃣ Score",    "6 AI models run in parallel — Beneish M-Score, Temporal Anomaly, Peer Benchmarking, Network Graph, Auditor NLP, MD&A Tone"),
+            ("5️⃣ Report",   "Fraud Risk Score (0–100) with SHAP explanations and downloadable PDF report"),
         ]
         for step, desc in steps:
             st.markdown(f"**{step}** — {desc}")
+
     with col_r:
         st.markdown("### Quick Start")
-        if st.button("▶ Run Sample Analysis (RIL FY2025)", width="stretch", type="primary"):
+        st.caption("Try a pre-loaded sample analysis with Reliance Industries FY2025 data.")
+        if st.button("▶ Run Sample Analysis (RIL FY2025)", use_container_width=True, type="primary"):
             st.session_state["run_sample"] = True
-            st.switch_page("pages/new_analysis.py") if False else None
-            st.session_state["page"] = "📤 New Analysis"
+            st.session_state["page"] = "New Analysis"
+            st.rerun()
+        st.markdown("<br>", unsafe_allow_html=True)
+        st.markdown("### Start New Analysis")
+        if st.button("📤 Upload PDF / Agent Mode", use_container_width=True):
+            st.session_state["page"] = "New Analysis"
             st.rerun()
 
 
 def _render_new_analysis():
-    st.title("📤 New Analysis")
+    st.markdown("""
+    <div class="ll-page-header">
+        <div>
+            <div class="ll-page-title">📤 New Analysis</div>
+            <div class="ll-page-sub">Upload annual report PDFs or use AI Agent to fetch and analyse filings</div>
+        </div>
+        <div class="ll-badge">Step 1 of 5</div>
+    </div>
+    """, unsafe_allow_html=True)
 
     # Pre-fill sample if requested
     use_sample = st.session_state.pop("run_sample", False)
