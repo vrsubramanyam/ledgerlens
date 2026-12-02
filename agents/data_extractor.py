@@ -15,7 +15,9 @@ import os, re, json, requests
 from typing import Optional
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
-load_dotenv()
+# Load .env from project root (parent of agents/) so key is always found
+_HERE = os.path.dirname(os.path.abspath(__file__))
+load_dotenv(os.path.join(_HERE, "..", ".env"), override=True)
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -92,25 +94,15 @@ def fetch_yfinance(company: str, year: int, log=None) -> Optional[dict]:
     long_name = info.get("longName", "")
     if log: log(f"  [yFinance] Using ticker: {used_symbol} — {long_name} (currency: {currency})")
 
-    # Currency conversion to Crore INR
-    # Known bug: yFinance sometimes returns USD values for dual-listed Indian stocks
-    # (e.g. INFY.NS) but labels currency as "INR". Detect by magnitude:
-    # A large-cap Indian company revenue in absolute INR should be > 1e11 (₹10,000 Cr+)
-    # If raw totalRevenue < 1e11 but > 1e8, it's likely in USD — apply USD→INR.
+    # If yfinance returned USD (ADR data), convert to INR first
+    # Then divide by 1e7 to get Crore INR
+    # USD→INR rate: use ~84 (approximate; avoids a live FX call)
     USD_TO_INR = 84.0
     INR_TO_CR  = 1e7
 
-    # Peek at raw revenue to detect USD-mislabelled-as-INR
-    raw_revenue = info.get("totalRevenue", 0) or 0
-    _force_usd  = False
-    if currency == "INR" and 0 < raw_revenue < 5e11:
-        # Looks like USD scale (e.g. $18B = 1.8e10, not 1.8e12)
-        # Indian large-cap INR revenue should be > 5e11 (₹50,000 Cr absolute)
-        _force_usd = True
-        if log: log(f"  [yFinance] ⚠️  currency=INR but raw revenue={raw_revenue:.2e} looks like USD — applying USD→INR fix")
-
-    if currency == "USD" or _force_usd:
-        if log: log(f"  [yFinance] Applying USD→INR conversion (×{USD_TO_INR}) then ÷1e7 for Crore")
+    if currency == "USD":
+        # Warn clearly — this is the Infosys/Wipro ADR bug
+        if log: log(f"  [yFinance] ⚠️  ticker {used_symbol} returned USD values — applying USD→INR conversion (×{USD_TO_INR})")
         multiplier = USD_TO_INR / INR_TO_CR
     else:
         multiplier = 1.0 / INR_TO_CR
