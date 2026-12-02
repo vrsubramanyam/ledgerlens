@@ -177,13 +177,22 @@ def _tab_pdf_upload(use_sample=False):
     with col3:
         filing_type = st.selectbox("Filing Type", ["Annual Report", "Quarterly"])
 
-    uploaded = st.file_uploader(
-        "Upload Annual Report PDF (max 50 MB)",
+    uploaded_files = st.file_uploader(
+        "Upload Annual Report PDFs (up to 3 years for best accuracy)",
         type=["pdf"],
-        help="Upload the company's annual report. GPT-4o will extract key financials."
+        accept_multiple_files=True,
+        help=(
+            "Upload 1–3 years of annual reports for the same company. "
+            "More years = better F5 Temporal Anomaly trend detection. "
+            "Most recent year first, or any order — the app auto-sorts by extracted revenue."
+        )
     )
+    if uploaded_files:
+        st.caption(f"📎 {len(uploaded_files)} PDF(s) uploaded: {', '.join(f.name for f in uploaded_files)}")
+        if len(uploaded_files) == 1:
+            st.info("💡 Upload 2–3 years of annual reports for more accurate trend analysis, or enter an NSE ticker below to auto-fetch historical data.")
 
-    # Ticker for yFinance historical supplement (PDF mode only)
+    # Ticker for yFinance historical supplement
     ticker_col1, ticker_col2 = st.columns([2, 3])
     with ticker_col1:
         yf_ticker = st.text_input(
@@ -191,29 +200,28 @@ def _tab_pdf_upload(use_sample=False):
             value="",
             placeholder="e.g. INFY.NS, TCS.NS, RELIANCE.NS",
             help=(
-                "Enter the NSE ticker symbol (e.g. INFY.NS) to automatically fetch "
-                "3–4 years of historical data from Yahoo Finance. This gives F5 Temporal "
-                "Anomaly a full trend series instead of just the 2 years in the PDF, "
-                "making the score more accurate."
+                "Enter the NSE ticker symbol to automatically fetch historical data "
+                "from Yahoo Finance. Combined with your PDFs, this gives F5 Temporal "
+                "Anomaly a full 4–5 year trend series for accurate scoring."
             )
         )
     with ticker_col2:
         st.caption(
-            "💡 **Why enter a ticker?** The PDF has 2 years of data. F5 (Temporal Anomaly) "
-            "needs 3+ years to detect trends. With a ticker, historical years are fetched "
-            "automatically — no extra PDFs needed."
+            "💡 **Best accuracy:** Upload 2–3 years of PDFs **or** enter a ticker. "
+            "Either gives F5 (Temporal Anomaly) the multi-year trend it needs. "
+            "Both together is best."
         )
 
     if use_sample:
         st.info("📌 Using RIL FY2025 sample data — no PDF needed for demo.")
 
     if st.button("🚀 Extract & Analyse", type="primary",
-                 disabled=(not uploaded and not use_sample)):
+                 disabled=(not uploaded_files and not use_sample)):
         with st.spinner("Extracting financial data..."):
             if use_sample:
                 fin_data = _get_ril_sample_data()
             else:
-                fin_data = _extract_from_pdf(uploaded)
+                fin_data = _extract_and_merge_pdfs(uploaded_files)
                 # Inject ticker so _run_all_features can fetch yFinance history for F5
                 fin_data["ticker"] = yf_ticker.strip().upper() if yf_ticker.strip() else ""
                 if fin_data["ticker"]:
@@ -227,7 +235,7 @@ def _tab_pdf_upload(use_sample=False):
                 "year": year,
                 "filing_type": filing_type,
                 "extracted": fin_data,
-                "source_file": uploaded.name if uploaded else "sample_RIL_FY2025",
+                "source_file": ", ".join(f.name for f in uploaded_files) if uploaded_files else "sample_RIL_FY2025",
             }
 
             # Save to DB (status=pending)
@@ -968,6 +976,69 @@ def _get_ril_sample_data():
     }
 
 
+def _extract_and_merge_pdfs(uploaded_files: list) -> dict:
+    """
+    Extract financials from 1–3 annual report PDFs and merge into a single fin_data dict.
+    The most recent year becomes _t, the prior year becomes _t1.
+    A third year (t-2) is stored in fin_data["fin_series"] for F5 trend analysis.
+    PDFs are sorted by extracted revenue (descending = most recent first).
+    """
+    if not uploaded_files:
+        return {}
+    if len(uploaded_files) == 1:
+        return _extract_from_pdf(uploaded_files[0])
+
+    print(f"[DEBUG MERGE] Extracting {len(uploaded_files)} PDFs…")
+    extracted = []
+    for uf in uploaded_files:
+        print(f"[DEBUG MERGE] Processing: {uf.name}")
+        d = _extract_from_pdf(uf)
+        d["_source_name"] = uf.name
+        extracted.append(d)
+
+    # Sort by revenue descending — highest revenue = most recent year (usually)
+    extracted.sort(key=lambda d: d.get("financials", {}).get("revenue_t", 0), reverse=True)
+    print(f"[DEBUG MERGE] Sorted order: {[d['_source_name'] for d in extracted]}")
+
+    # Most recent PDF → base fin_data
+    base = extracted[0]
+    f_base = base.get("financials", {})
+
+    if len(extracted) >= 2:
+        f_prev = extracted[1].get("financials", {})
+        # Overwrite _t1 fields with the actual prior-year PDF data (more accurate than same-PDF t1)
+        for key in ["revenue", "receivables", "cogs", "total_assets", "ppe",
+                    "depreciation", "net_income", "long_term_debt", "current_liab", "sga"]:
+            pdf_val = f_prev.get(f"{key}_t", 0)
+            if pdf_val:
+                f_base[f"{key}_t1"] = pdf_val
+                print(f"[DEBUG MERGE] {key}_t1 updated from PDF2: {pdf_val}")
+
+    # Build a fin_series for F5 from all available PDFs
+    fin_series = []
+    for d in reversed(extracted):   # oldest first
+        f = d.get("financials", {})
+        if f.get("revenue_t", 0) > 0:
+            fin_series.append({
+                "revenue":        f.get("revenue_t", 0),
+                "revenue_prev":   f.get("revenue_t1", 0),
+                "cogs":           f.get("cogs_t", 0),
+                "net_income":     f.get("net_income_t", 0),
+                "total_assets":   f.get("total_assets_t", 0),
+                "equity":         max(f.get("total_assets_t", 1) - f.get("long_term_debt_t", 0) - f.get("current_liab_t", 0), 1),
+                "total_debt":     f.get("long_term_debt_t", 0),
+                "current_assets": f.get("current_assets_t", 0),
+                "current_liab":   f.get("current_liab_t", 0),
+                "receivables":    f.get("receivables_t", 0),
+            })
+
+    print(f"[DEBUG MERGE] fin_series from PDFs: {len(fin_series)} years")
+    base["financials"] = f_base
+    base["fin_series"] = fin_series   # passed to _build_fin_series_from_pdf
+    # Use auditor/mda from most recent PDF (already in base)
+    return base
+
+
 def _extract_from_pdf(uploaded_file) -> dict:
     """Use pdfplumber to extract text from financial statement pages, then parse."""
     import pdfplumber, io, re
@@ -1248,14 +1319,33 @@ If a value is not found, use 0. All values in ₹ crore. Only return JSON."""
             "transactions": [], "revenue": fin.get("revenue_t", 0)}
 
 
-def _build_fin_series_from_pdf(f: dict, ticker: str = "") -> list:
+def _build_fin_series_from_pdf(f: dict, ticker: str = "", prebuilt_series: list = None) -> list:
     """
     Build a multi-year time series for F5 from PDF financials + yFinance history.
     PDF gives us t (current) and t1 (prior year).
     yFinance fills in t2, t3, t4 for trend context.
     Returns list of dicts oldest-first, as expected by f5_anomaly.compute().
     """
-    # Year t (current) and t1 (prior) from PDF
+    # If multiple PDFs were uploaded, use their pre-built series directly
+    if prebuilt_series and len(prebuilt_series) >= 2:
+        print(f"[DEBUG F5] Using prebuilt series from {len(prebuilt_series)} PDFs")
+        series = prebuilt_series
+    else:
+        # Build from single PDF (t and t1 only)
+        series = _build_two_year_series(f)
+
+    # Extend with yFinance if ticker provided and series still < 3 years
+    if ticker and len(series) < 3:
+        series = _extend_series_with_yfinance(series, ticker)
+    elif ticker:
+        # Even if we have 3 years from PDFs, still try to add more from yFinance
+        series = _extend_series_with_yfinance(series, ticker)
+
+    return series
+
+
+def _build_two_year_series(f: dict) -> list:
+    """Build a 2-year series from a single PDF's _t and _t1 fields."""
     yr_t = {
         "revenue":       f.get("revenue_t", 0),
         "revenue_prev":  f.get("revenue_t1", 0),
@@ -1281,44 +1371,57 @@ def _build_fin_series_from_pdf(f: dict, ticker: str = "") -> list:
         "receivables":   f.get("receivables_t1", 0),
     }
 
-    series = [yr_t1, yr_t]  # 2 years from PDF
+    return [yr_t1, yr_t]  # 2 years from PDF
 
-    # Try to extend with yFinance historical data (t2, t3, t4)
-    if ticker:
-        try:
-            import yfinance as yf
-            import datetime
-            stock = yf.Ticker(ticker)
-            inc = stock.financials        # columns are year-end dates, latest first
-            bal = stock.balance_sheet
-            if inc is not None and not inc.empty and bal is not None and not bal.empty:
-                # We want years older than t1 (the PDF's prior year)
-                # yFinance gives up to 4 years; take columns beyond index 1 (t and t1 already covered)
-                for col_idx in range(2, min(4, inc.shape[1])):
-                    try:
-                        rev  = float(inc.loc["Total Revenue", inc.columns[col_idx]]) / 1e7   # → crore
-                        rev_p= float(inc.loc["Total Revenue", inc.columns[min(col_idx+1, inc.shape[1]-1)]]) / 1e7
-                        ni   = float(inc.loc["Net Income", inc.columns[col_idx]]) / 1e7
-                        cogs_row = "Cost Of Revenue" if "Cost Of Revenue" in inc.index else "Total Expenses"
-                        cogs = float(inc.loc[cogs_row, inc.columns[col_idx]]) / 1e7 if cogs_row in inc.index else rev * 0.6
-                        ta   = float(bal.loc["Total Assets", bal.columns[col_idx]]) / 1e7
-                        cl   = float(bal.loc["Current Liabilities", bal.columns[col_idx]]) / 1e7 if "Current Liabilities" in bal.index else ta * 0.2
-                        ca   = float(bal.loc["Current Assets", bal.columns[col_idx]]) / 1e7 if "Current Assets" in bal.index else ta * 0.3
-                        rec  = float(bal.loc["Accounts Receivable", bal.columns[col_idx]]) / 1e7 if "Accounts Receivable" in bal.index else rev * 0.2
-                        td   = float(bal.loc["Long Term Debt", bal.columns[col_idx]]) / 1e7 if "Long Term Debt" in bal.index else 0
-                        eq   = max(ta - td - cl, 1)
-                        yr_hist = {"revenue": rev, "revenue_prev": rev_p, "cogs": cogs,
-                                   "net_income": ni, "total_assets": ta, "equity": eq,
-                                   "total_debt": td, "current_assets": ca,
-                                   "current_liab": cl, "receivables": rec}
-                        series.insert(0, yr_hist)   # prepend (oldest first)
-                        print(f"[DEBUG F5] Added yFinance historical year col_idx={col_idx}: rev={rev:.0f} Cr")
-                    except Exception as ye:
-                        print(f"[DEBUG F5] yFinance col {col_idx} error: {ye}")
-            print(f"[DEBUG F5] Time series length after yFinance: {len(series)} years")
-        except Exception as e:
-            print(f"[DEBUG F5] yFinance historical fetch failed: {e}")
 
+def _extend_series_with_yfinance(series: list, ticker: str) -> list:
+    """
+    Prepend older historical years from yFinance to an existing series.
+    series is oldest-first; we prepend years older than series[0].
+    Skips years whose revenue is close to ones already in the series.
+    """
+    existing_revs = {round(y["revenue"], -2) for y in series}  # rounded to nearest 100 Cr
+    try:
+        import yfinance as yf
+        stock = yf.Ticker(ticker)
+        inc = stock.financials        # columns are year-end dates, latest first
+        bal = stock.balance_sheet
+        if inc is None or inc.empty or bal is None or bal.empty:
+            print(f"[DEBUG F5] yFinance returned empty data for {ticker}")
+            return series
+
+        added = 0
+        for col_idx in range(0, min(5, inc.shape[1])):
+            try:
+                rev = float(inc.loc["Total Revenue", inc.columns[col_idx]]) / 1e7
+                # Skip if this year is already in the series (from PDF)
+                if round(rev, -2) in existing_revs:
+                    print(f"[DEBUG F5] yFinance col {col_idx} rev={rev:.0f} already in series, skipping")
+                    continue
+                rev_p = float(inc.loc["Total Revenue", inc.columns[min(col_idx+1, inc.shape[1]-1)]]) / 1e7
+                ni    = float(inc.loc["Net Income", inc.columns[col_idx]]) / 1e7
+                cogs_row = "Cost Of Revenue" if "Cost Of Revenue" in inc.index else "Total Expenses"
+                cogs  = float(inc.loc[cogs_row, inc.columns[col_idx]]) / 1e7 if cogs_row in inc.index else rev * 0.6
+                ta    = float(bal.loc["Total Assets", bal.columns[col_idx]]) / 1e7
+                cl    = float(bal.loc["Current Liabilities", bal.columns[col_idx]]) / 1e7 if "Current Liabilities" in bal.index else ta * 0.2
+                ca    = float(bal.loc["Current Assets",      bal.columns[col_idx]]) / 1e7 if "Current Assets"      in bal.index else ta * 0.3
+                rec   = float(bal.loc["Accounts Receivable", bal.columns[col_idx]]) / 1e7 if "Accounts Receivable" in bal.index else rev * 0.2
+                td    = float(bal.loc["Long Term Debt",      bal.columns[col_idx]]) / 1e7 if "Long Term Debt"      in bal.index else 0
+                eq    = max(ta - td - cl, 1)
+                yr_hist = {"revenue": rev, "revenue_prev": rev_p, "cogs": cogs,
+                           "net_income": ni, "total_assets": ta, "equity": eq,
+                           "total_debt": td, "current_assets": ca,
+                           "current_liab": cl, "receivables": rec}
+                series.insert(0, yr_hist)   # prepend (oldest first)
+                existing_revs.add(round(rev, -2))
+                added += 1
+                print(f"[DEBUG F5] Added yFinance year col_idx={col_idx}: rev={rev:.0f} Cr")
+            except Exception as ye:
+                print(f"[DEBUG F5] yFinance col {col_idx} error: {ye}")
+
+        print(f"[DEBUG F5] yFinance added {added} years → total series: {len(series)} years")
+    except Exception as e:
+        print(f"[DEBUG F5] yFinance historical fetch failed: {e}")
     return series
 
 
@@ -1335,10 +1438,11 @@ def _run_all_features(fin_data: dict) -> dict:
         results["f4"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
 
     try:
-        # Build real time series: PDF gives t and t1; yFinance fills t2/t3/t4
+        # Build real time series: multi-PDF series OR single PDF + yFinance history
         ticker = fin_data.get("ticker", "")
-        fin_series = _build_fin_series_from_pdf(f, ticker)
-        print(f"[DEBUG F5] fin_series years={len(fin_series)}, ticker={ticker!r}")
+        prebuilt = fin_data.get("fin_series", None)
+        fin_series = _build_fin_series_from_pdf(f, ticker, prebuilt_series=prebuilt)
+        print(f"[DEBUG F5] fin_series years={len(fin_series)}, ticker={ticker!r}, prebuilt={len(prebuilt) if prebuilt else 0}")
         if len(fin_series) >= 3:
             results["f5"] = f5_anomaly.compute(fin_series)
         else:
