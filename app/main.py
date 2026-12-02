@@ -30,64 +30,87 @@ init_db()
 
 # ── Theme definitions ─────────────────────────────────────────────────────────
 _THEMES = {
+    "☀️ Light & Professional": {
+        "sidebar_bg":      "#F8F9FA",
+        "sidebar_text":    "#1A1A2E",
+        "accent":          "#2563EB",
+        "accent_light":    "#3B82F6",
+        "nav_hover":       "#EEF2FF",
+        "nav_active":      "#2563EB",
+        "nav_active_text": "#FFFFFF",
+        "header_bg":       "#EEF2FF",
+        "header_text":     "#2563EB",
+        "card_border":     "#2563EB",
+        "section_color":   "#1A1A2E",
+    },
     "🌊 Navy & Gold": {
-        "sidebar_bg":   "#0D1B2A",
-        "sidebar_text": "#E8D5A3",
-        "accent":       "#C9A84C",
-        "accent_light": "#F0D080",
-        "nav_hover":    "#1A2E45",
-        "nav_active":   "#C9A84C",
+        "sidebar_bg":      "#0D1B2A",
+        "sidebar_text":    "#E8D5A3",
+        "accent":          "#C9A84C",
+        "accent_light":    "#F0D080",
+        "nav_hover":       "#1A2E45",
+        "nav_active":      "#C9A84C",
         "nav_active_text": "#0D1B2A",
-        "header_bg":    "#0D1B2A",
-        "header_text":  "#C9A84C",
-        "card_border":  "#C9A84C",
-        "section_color":"#0D1B2A",
+        "header_bg":       "#0D1B2A",
+        "header_text":     "#C9A84C",
+        "card_border":     "#C9A84C",
+        "section_color":   "#0D1B2A",
     },
     "💜 Deep Purple & Cyan": {
-        "sidebar_bg":   "#1A0533",
-        "sidebar_text": "#C9F0FF",
-        "accent":       "#00BCD4",
-        "accent_light": "#80DEEA",
-        "nav_hover":    "#2D0A52",
-        "nav_active":   "#00BCD4",
+        "sidebar_bg":      "#1A0533",
+        "sidebar_text":    "#C9F0FF",
+        "accent":          "#00BCD4",
+        "accent_light":    "#80DEEA",
+        "nav_hover":       "#2D0A52",
+        "nav_active":      "#00BCD4",
         "nav_active_text": "#1A0533",
-        "header_bg":    "#1A0533",
-        "header_text":  "#00BCD4",
-        "card_border":  "#00BCD4",
-        "section_color":"#1A0533",
+        "header_bg":       "#1A0533",
+        "header_text":     "#00BCD4",
+        "card_border":     "#00BCD4",
+        "section_color":   "#1A0533",
     },
     "🌿 Charcoal & Emerald": {
-        "sidebar_bg":   "#1C2526",
-        "sidebar_text": "#D4F5E2",
-        "accent":       "#2ECC71",
-        "accent_light": "#82E0AA",
-        "nav_hover":    "#2C3E40",
-        "nav_active":   "#2ECC71",
+        "sidebar_bg":      "#1C2526",
+        "sidebar_text":    "#D4F5E2",
+        "accent":          "#2ECC71",
+        "accent_light":    "#82E0AA",
+        "nav_hover":       "#2C3E40",
+        "nav_active":      "#2ECC71",
         "nav_active_text": "#1C2526",
-        "header_bg":    "#1C2526",
-        "header_text":  "#2ECC71",
-        "card_border":  "#2ECC71",
-        "section_color":"#1C2526",
+        "header_bg":       "#1C2526",
+        "header_text":     "#2ECC71",
+        "card_border":     "#2ECC71",
+        "section_color":   "#1C2526",
     },
     "🌙 Midnight Blue & White": {
-        "sidebar_bg":   "#0A1628",
-        "sidebar_text": "#E8EDF5",
-        "accent":       "#4A90D9",
-        "accent_light": "#A8C8F0",
-        "nav_hover":    "#152238",
-        "nav_active":   "#4A90D9",
+        "sidebar_bg":      "#0A1628",
+        "sidebar_text":    "#E8EDF5",
+        "accent":          "#4A90D9",
+        "accent_light":    "#A8C8F0",
+        "nav_hover":       "#152238",
+        "nav_active":      "#4A90D9",
         "nav_active_text": "#FFFFFF",
-        "header_bg":    "#0A1628",
-        "header_text":  "#4A90D9",
-        "card_border":  "#4A90D9",
-        "section_color":"#0A1628",
+        "header_bg":       "#0A1628",
+        "header_text":     "#4A90D9",
+        "card_border":     "#4A90D9",
+        "section_color":   "#0A1628",
     },
 }
 
 # ── Theme init ────────────────────────────────────────────────────────────────
 if "theme_name" not in st.session_state:
-    st.session_state["theme_name"] = "🌊 Navy & Gold"
+    st.session_state["theme_name"] = "☀️ Light & Professional"
 _T = _THEMES[st.session_state["theme_name"]]
+
+# ── Nav items (defined here so CSS active-highlight can reference it) ─────────
+_NAV_ITEMS = [
+    ("🏠", "Home",         "Dashboard & metrics"),
+    ("📤", "New Analysis", "Upload PDF or use Agent"),
+    ("📋", "Review Queue", "Pending analyst reviews"),
+    ("📊", "Run History",  "Past analyses & reports"),
+    ("⚡", "Quick Start",  "Sample analysis walkthrough"),
+    ("⚙️", "Settings",    "Data source & preferences"),
+]
 
 # ── Styling ───────────────────────────────────────────────────────────────────
 st.markdown(f"""
@@ -111,12 +134,78 @@ html, body, [class*="css"], .stApp, .stMarkdown, button, input, select, textarea
     color: {_T['sidebar_text']} !important;
     font-family: 'Inter', sans-serif !important;
 }}
-
-/* ── Hide ALL default Streamlit nav buttons ── */
-[data-testid="stSidebar"] .stButton > button {{
-    display: none !important;
+/* ── Keep sidebar collapse button visible ── */
+[data-testid="stSidebarCollapseButton"],
+[data-testid="stSidebarCollapseButton"] * {{
+    display: flex !important;
+    visibility: visible !important;
+    opacity: 1 !important;
 }}
-[data-testid="stSidebar"] .stRadio {{ display: none !important; }}
+[data-testid="collapsedControl"] {{
+    display: flex !important;
+    visibility: visible !important;
+}}
+
+/* ── Nav buttons: secondary (inactive) ── */
+[data-testid="stSidebar"] [data-testid="stButton"] > button[kind="secondary"] {{
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+    color: {_T['sidebar_text']} !important;
+}}
+[data-testid="stSidebar"] [data-testid="stButton"] > button {{
+    width: 100% !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    padding: 9px 12px !important;
+    border-radius: 7px !important;
+    margin: 1px 0 !important;
+    background: transparent !important;
+    border: none !important;
+    color: {_T['sidebar_text']} !important;
+    font-size: 0.88rem !important;
+    font-weight: 500 !important;
+    font-family: 'Inter', sans-serif !important;
+    cursor: pointer !important;
+    transition: background 0.15s !important;
+    box-shadow: none !important;
+    text-align: left !important;
+}}
+[data-testid="stSidebar"] [data-testid="stButton"] > button:hover {{
+    background: {_T['accent']}22 !important;
+    color: {_T['accent']} !important;
+    border: none !important;
+    box-shadow: none !important;
+}}
+[data-testid="stSidebar"] [data-testid="stButton"] > button:focus {{
+    box-shadow: none !important;
+    border: none !important;
+    outline: none !important;
+}}
+[data-testid="stSidebar"] [data-testid="stButton"] > button p {{
+    text-align: left !important;
+    margin: 0 !important;
+    font-size: 0.88rem !important;
+    width: 100% !important;
+}}
+[data-testid="stSidebar"] [data-testid="stButton"] > button div {{
+    text-align: left !important;
+    justify-content: flex-start !important;
+    width: 100% !important;
+}}
+/* ── Nav buttons: primary (active page) ── */
+[data-testid="stSidebar"] [data-testid="stButton"] > button[kind="primary"] {{
+    background: {_T['accent']} !important;
+    color: {_T['nav_active_text']} !important;
+    font-weight: 700 !important;
+    border: none !important;
+    box-shadow: none !important;
+}}
+[data-testid="stSidebar"] [data-testid="stButton"] > button[kind="primary"]:hover {{
+    background: {_T['accent_light']} !important;
+    color: {_T['nav_active_text']} !important;
+}}
 [data-testid="stSidebar"] .stCaption,
 [data-testid="stSidebar"] .stCaption * {{
     color: {_T['sidebar_text']}77 !important; font-size: 0.75rem;
@@ -301,49 +390,44 @@ _NSE_COMPANIES = [
 ]
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
-_NAV_ITEMS = [
-    ("🏠", "Home",         "Dashboard & metrics"),
-    ("📤", "New Analysis", "Upload PDF or use Agent"),
-    ("📋", "Review Queue", "Pending analyst reviews"),
-    ("📊", "Run History",  "Past analyses & reports"),
-    ("⚡", "Quick Start",  "Sample analysis walkthrough"),
-    ("⚙️", "Settings",    "Data source & preferences"),
-]
+# (_NAV_ITEMS defined above, before CSS block)
 
+# Initialise page — query param wins over session state (survives anchor-nav reloads)
 if "page" not in st.session_state:
-    st.session_state["page"] = "Home"
+    st.session_state["page"] = st.query_params.get("page", "Home")
+elif st.query_params.get("page") and st.query_params.get("page") != st.session_state["page"]:
+    st.session_state["page"] = st.query_params["page"]
+# Keep query param in sync so the URL reflects current page
+st.query_params["page"] = st.session_state["page"]
 
 with st.sidebar:
-    # ── Brand ─────────────────────────────────────────────────────────────────
-    st.markdown(f"""
-    <div class="ll-brand">
-        <div class="ll-brand-name">🔍 LedgerLens</div>
-        <div class="ll-brand-sub">AI Fraud Detection · India</div>
-    </div>
-    """, unsafe_allow_html=True)
+    # ── Brand (native widgets — avoids HTML iframe overlapping buttons) ────────
+    st.markdown(f"### 🔍 LedgerLens")
+    st.caption("AI Fraud Detection · India")
+    st.divider()
 
-    # ── Nav (HTML links + hidden Streamlit buttons for state) ─────────────────
-    st.markdown('<div class="ll-nav-section">Navigation</div>', unsafe_allow_html=True)
+    # ── Nav: pure st.button, active page gets type="primary" ─────────────────
+    st.caption("NAVIGATION")
+    _active_page = st.session_state.get("page", "Home")
+    _qp = st.query_params.get("page", "")
+    print(f"[DEBUG NAV] query_params={dict(st.query_params)}, session_page={_active_page}, _qp={_qp}")
     for icon, label, _tooltip in _NAV_ITEMS:
-        is_active = st.session_state["page"] == label
-        active_cls = " active" if is_active else ""
-        st.markdown(f"""
-        <div class="ll-nav-item{active_cls}" onclick="
-            var btns = window.parent.document.querySelectorAll('button[kind]');
-            for(var b of btns){{if(b.innerText.includes('{label}')){{b.click();break;}}}}
-        ">
-            <span class="ll-nav-icon">{icon}</span>
-            <span class="ll-nav-label">{label}</span>
-        </div>""", unsafe_allow_html=True)
-        # Hidden Streamlit button that the HTML onclick triggers
-        if st.button(label, key=f"nav_{label}", use_container_width=True):
+        _is_active = (label == _active_page)
+        if st.button(
+            f"{icon}  {label}",
+            key=f"nav_{label}",
+            use_container_width=True,
+            type="primary" if _is_active else "secondary",
+        ):
+            print(f"[DEBUG NAV] Switching page to: {label}")
             st.session_state["page"] = label
+            st.query_params["page"] = label
             st.rerun()
 
     st.divider()
 
     # ── Data Source ───────────────────────────────────────────────────────────
-    st.markdown('<div class="ll-nav-section">Data Source</div>', unsafe_allow_html=True)
+    st.caption("DATA SOURCE")
     data_source = st.selectbox(
         "Financial data from:",
         ["Auto", "yFinance", "NSE Direct", "BSE Direct", "SEBI", "GPT-4o only"],
@@ -372,7 +456,7 @@ with st.sidebar:
     st.divider()
 
     # ── Theme picker ──────────────────────────────────────────────────────────
-    st.markdown('<div class="ll-nav-section">Theme</div>', unsafe_allow_html=True)
+    st.caption("THEME")
     chosen_theme = st.selectbox(
         "Theme",
         list(_THEMES.keys()),
