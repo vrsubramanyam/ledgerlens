@@ -1321,12 +1321,23 @@ def _tab_agent_mode():
             if shap:
                 import plotly.graph_objects as go
                 fnames = state.explanation.get("feature_names", {})
+                _algo_short = {
+                    "F4": "Beneish M-Score · 8-ratio earnings manipulation model",
+                    "F5": "Temporal Anomaly · z-score time-series deviation",
+                    "F6": "Peer Benchmarking · industry percentile ranking",
+                    "F7": "Network Graph · related-party centrality analysis",
+                    "F8": "Auditor NLP · FinBERT sentiment classification",
+                    "F9": "MD&A Tone · GPT-4o language analysis",
+                }
+                _weights = {"F4": "30%", "F5": "20%", "F6": "15%", "F7": "10%", "F8": "15%", "F9": "10%"}
                 fig_shap = go.Figure(go.Bar(
                     x=[shap.get(f, 0) for f in sorted(shap)],
-                    y=[fnames.get(f, f) for f in sorted(shap)],
+                    y=[f"{fnames.get(f, f)} ({_weights.get(f,'')})" for f in sorted(shap)],
                     orientation="h",
                     marker_color=["#EF4444" if shap.get(f, 0) > 0 else "#22C55E"
                                   for f in sorted(shap)],
+                    customdata=[_algo_short.get(f, f) for f in sorted(shap)],
+                    hovertemplate="<b>%{y}</b><br>Contribution: %{x:+.2f}<br>%{customdata}<extra></extra>",
                 ))
                 fig_shap.update_layout(
                     title="SHAP Feature Contributions (red=increases risk, green=reduces risk)",
@@ -1453,31 +1464,84 @@ def _render_result(data):
         "F6": "Peer Benchmarking", "F7": "Network Graph",
         "F8": "Auditor NLP", "F9": "MD&A Tone",
     }
+    # Algorithm descriptions — short for hover tooltips, long for expanders
+    feat_algorithms_short = {
+        "F4": "Beneish M-Score · 8-ratio earnings manipulation model",
+        "F5": "Time-series anomaly · z-score deviation vs 3–5yr trend",
+        "F6": "Peer benchmarking · percentile vs industry median ratios",
+        "F7": "Network graph · related-party centrality (NetworkX)",
+        "F8": "Auditor NLP · FinBERT sentiment classification",
+        "F9": "MD&A Tone · GPT-4o language hedging analysis",
+    }
+    feat_algorithms = {
+        "F4": "Beneish M-Score (8-ratio model) — detects earnings manipulation via DSRI, GMI, AQI, SGI, DEPI, SGAI, LVGI, TATA ratios. Score > −1.78 flags likely manipulation.",
+        "F5": "Statistical time-series anomaly — compares current financials against 3–5 year historical trend using z-score and growth rate deviation.",
+        "F6": "Peer benchmarking — compares key ratios (margin, leverage, receivables) against industry median using percentile ranking across peer group.",
+        "F7": "Network graph analysis (NetworkX) — maps related-party relationships, flags circular transactions and high-centrality nodes indicating fraud risk.",
+        "F8": "NLP sentiment analysis (FinBERT / keyword fallback) — classifies auditor opinion as positive/neutral/negative, flags adverse opinion indicators.",
+        "F9": "MD&A tone analysis (GPT-4o) — evaluates management language for hedging, uncertainty, and inconsistency with reported financials.",
+    }
+    feat_weights = {"F4": "30%", "F5": "20%", "F6": "15%", "F7": "10%", "F8": "15%", "F9": "10%"}
+
     cols = st.columns(6)
     for i, (fid, fname) in enumerate(feat_names.items()):
         sc = frs.feature_scores.get(fid, 50)
+        risk_color = "#E74C3C" if sc > 70 else "#F39C12" if sc > 45 else "#2ECC71"
+        risk_label = "High Risk" if sc > 70 else "Medium Risk" if sc > 45 else "Low Risk"
         with cols[i]:
-            # Put score as value, label as short name to avoid truncation
-            st.metric(label=f"{fid}: {fname}", value=f"{sc:.1f}", help="Score out of 100 (higher = more risk)")
+            st.metric(
+                label=f"{fid}: {fname}",
+                value=f"{sc:.1f}",
+                help=f"**Weight in FRS: {feat_weights[fid]}**\n\n{feat_algorithms[fid]}\n\n"
+                     f"Score: {sc:.1f}/100 → {risk_label}\n(0 = Low Risk, 100 = High Risk)"
+            )
+            st.markdown(
+                f"<div style='text-align:center;font-size:0.7rem;color:{risk_color};font-weight:600'>"
+                f"{risk_label} · {feat_weights[fid]}</div>",
+                unsafe_allow_html=True
+            )
 
-    # Bar chart
+    # Bar chart with rich hover callout
     fig2 = go.Figure(go.Bar(
         x=list(feat_names.keys()),
         y=[frs.feature_scores.get(f, 50) for f in feat_names],
         text=[f"{frs.feature_scores.get(f,50):.1f}" for f in feat_names],
         textposition="outside",
+        textfont=dict(size=14, color="black"),
         marker_color=[
             "#E74C3C" if frs.feature_scores.get(f,50) > 70
             else "#F39C12" if frs.feature_scores.get(f,50) > 45
             else "#2ECC71" for f in feat_names
-        ]
+        ],
+        customdata=[[
+            feat_names[f],
+            feat_weights[f],
+            frs.feature_scores.get(f, 50),
+            ("🔴 High Risk" if frs.feature_scores.get(f,50) > 70
+             else "🟡 Medium Risk" if frs.feature_scores.get(f,50) > 45
+             else "🟢 Low Risk"),
+            feat_algorithms[f],
+        ] for f in feat_names],
+        hovertemplate=(
+            "<span style='font-size:15px'><b>%{customdata[0]}</b></span><br>"
+            "<span style='font-size:13px'>Score: <b>%{y:.1f} / 100</b> &nbsp;|&nbsp; Weight: <b>%{customdata[1]}</b></span><br>"
+            "<span style='font-size:13px'>%{customdata[3]}</span><br><br>"
+            "<span style='font-size:12px;color:#555'>%{customdata[4]}</span>"
+            "<extra></extra>"
+        ),
+        hoverlabel=dict(
+            bgcolor="white",
+            bordercolor="#3b82f6",
+            font=dict(size=13, color="black"),
+            align="left",
+        ),
     ))
     fig2.update_layout(
-        title="Feature Scores (0 = Low Risk, 100 = High Risk)",
-        yaxis=dict(range=[0, 110]),
-        height=300, margin=dict(t=40, b=20),
+        title="Feature Scores (0 = Low Risk, 100 = High Risk) — hover bars for details",
+        yaxis=dict(range=[0, 115]),
+        height=320, margin=dict(t=40, b=20),
         shapes=[dict(type="line", x0=-0.5, x1=5.5, y0=60, y1=60,
-                     line=dict(color="red", dash="dash"))]
+                     line=dict(color="red", dash="dash", width=2))]
     )
     st.plotly_chart(fig2, width="stretch", key=f"bars_{data.get('run_id','')}")
 
@@ -1490,14 +1554,24 @@ def _render_result(data):
     }
     for fid, fname in feat_names.items():
         r = feature_data.get(fid)
-        if not r:
-            continue
-        with st.expander(f"{fid} — {fname}  (score: {frs.feature_scores.get(fid,50):.1f})"):
-            st.caption(r.detail if hasattr(r, "detail") else str(r))
-            if hasattr(r, "flags") and r.flags:
-                for flag in r.flags:
-                    st.markdown(f'<div class="flag-warning">{flag}</div>',
-                                unsafe_allow_html=True)
+        sc = frs.feature_scores.get(fid, 50)
+        risk_icon = "🔴" if sc > 70 else "🟡" if sc > 45 else "🟢"
+        with st.expander(f"{risk_icon} {fid} — {fname}  |  Score: {sc:.1f}/100  |  Weight: {feat_weights[fid]}"):
+            # Algorithm label
+            st.markdown(
+                f"<div style='background:#f0f4ff;border-left:3px solid #3b82f6;padding:8px 12px;"
+                f"border-radius:4px;font-size:0.82rem;color:#1e40af;margin-bottom:8px'>"
+                f"ℹ️ {feat_algorithms[fid]}</div>",
+                unsafe_allow_html=True
+            )
+            if r:
+                st.caption(r.detail if hasattr(r, "detail") else str(r))
+                if hasattr(r, "flags") and r.flags:
+                    for flag in r.flags:
+                        st.markdown(f'<div class="flag-warning">{flag}</div>',
+                                    unsafe_allow_html=True)
+            else:
+                st.caption("No detail available for this feature.")
 
     # ── Executive Q&A Agent ───────────────────────────────────────────────────
     st.divider()
