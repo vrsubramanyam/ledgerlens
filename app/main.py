@@ -92,107 +92,146 @@ _T = _THEMES[st.session_state["theme_name"]]
 # ── Styling ───────────────────────────────────────────────────────────────────
 st.markdown(f"""
 <style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+/* ── Global font ── */
+html, body, [class*="css"], .stApp, .stMarkdown, button, input, select, textarea {{
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif !important;
+}}
+
 /* ── Sidebar ── */
 [data-testid="stSidebar"] {{
     background: {_T['sidebar_bg']} !important;
-    border-right: 1px solid {_T['accent']}33;
+    border-right: 1px solid {_T['accent']}22;
+}}
+[data-testid="stSidebar"] > div:first-child {{
+    padding-top: 1rem;
 }}
 [data-testid="stSidebar"] * {{
     color: {_T['sidebar_text']} !important;
+    font-family: 'Inter', sans-serif !important;
 }}
+
+/* ── Hide ALL default Streamlit nav buttons ── */
+[data-testid="stSidebar"] .stButton > button {{
+    display: none !important;
+}}
+[data-testid="stSidebar"] .stRadio {{ display: none !important; }}
 [data-testid="stSidebar"] .stCaption,
 [data-testid="stSidebar"] .stCaption * {{
-    color: {_T['sidebar_text']}99 !important;
+    color: {_T['sidebar_text']}77 !important; font-size: 0.75rem;
+}}
+[data-testid="stSidebar"] .stSelectbox label {{
+    font-size: 0.7rem !important; text-transform: uppercase;
+    letter-spacing: 0.8px; color: {_T['sidebar_text']}66 !important;
+    font-weight: 600;
+}}
+[data-testid="stSidebar"] .stSelectbox div[data-baseweb="select"] {{
+    background: {_T['nav_hover']} !important;
+    border: 1px solid {_T['accent']}33 !important;
+    border-radius: 6px !important;
+}}
+[data-testid="stSidebar"] .stSelectbox div[data-baseweb="select"] * {{
+    color: {_T['sidebar_text']} !important;
+    font-size: 0.85rem !important;
+}}
+[data-testid="stSidebar"] hr {{
+    border-color: {_T['accent']}22 !important; margin: 8px 0;
 }}
 
 /* ── Sidebar brand ── */
 .ll-brand {{
-    display: flex; align-items: center; gap: 10px;
-    padding: 4px 0 12px 0;
-    border-bottom: 1px solid {_T['accent']}44;
-    margin-bottom: 8px;
+    padding: 0 4px 16px 4px;
+    border-bottom: 1px solid {_T['accent']}33;
+    margin-bottom: 6px;
 }}
-.ll-brand-icon {{ font-size: 2rem; }}
 .ll-brand-name {{
-    font-size: 1.3rem; font-weight: 800;
-    color: {_T['accent']} !important; letter-spacing: 1px;
+    font-size: 1.25rem; font-weight: 800;
+    color: {_T['accent']} !important; letter-spacing: 0.5px;
+    line-height: 1.2;
 }}
 .ll-brand-sub {{
-    font-size: 0.65rem; color: {_T['sidebar_text']}88 !important;
-    letter-spacing: 0.5px; text-transform: uppercase;
+    font-size: 0.65rem; color: {_T['sidebar_text']}66 !important;
+    letter-spacing: 1px; text-transform: uppercase; margin-top: 2px;
 }}
 
-/* ── Nav buttons ── */
-.ll-nav-btn {{
-    display: flex; align-items: center; gap: 10px;
-    padding: 10px 14px; border-radius: 8px;
-    cursor: pointer; margin: 2px 0;
-    font-size: 0.9rem; font-weight: 500;
-    color: {_T['sidebar_text']} !important;
-    transition: all 0.2s;
-    text-decoration: none;
+/* ── Custom HTML nav items ── */
+.ll-nav-section {{
+    font-size: 0.6rem; text-transform: uppercase; letter-spacing: 1.5px;
+    color: {_T['sidebar_text']}44 !important;
+    padding: 14px 0 6px 0; font-weight: 700;
 }}
-.ll-nav-btn:hover {{
-    background: {_T['nav_hover']} !important;
+.ll-nav-item {{
+    display: flex; align-items: center; gap: 10px;
+    padding: 9px 12px; border-radius: 7px;
+    margin: 1px 0; cursor: pointer;
+    font-size: 0.88rem; font-weight: 500;
+    color: {_T['sidebar_text']} !important;
+    transition: background 0.15s, color 0.15s;
+    text-decoration: none !important;
+    border: none; background: transparent;
+    width: 100%; text-align: left;
+    letter-spacing: 0.1px;
+}}
+.ll-nav-item:hover {{
+    background: {_T['accent']}18 !important;
     color: {_T['accent_light']} !important;
 }}
-.ll-nav-btn.active {{
+.ll-nav-item.active {{
     background: {_T['accent']} !important;
     color: {_T['nav_active_text']} !important;
     font-weight: 700;
 }}
-.ll-nav-icon {{ font-size: 1.1rem; width: 20px; text-align: center; }}
-.ll-nav-section {{
-    font-size: 0.65rem; text-transform: uppercase; letter-spacing: 1px;
-    color: {_T['sidebar_text']}55 !important;
-    padding: 12px 14px 4px 14px; font-weight: 600;
-}}
-
-/* ── Hide default radio nav ── */
-[data-testid="stSidebar"] .stRadio {{ display: none !important; }}
+.ll-nav-icon {{ font-size: 1rem; width: 20px; text-align: center; flex-shrink: 0; }}
+.ll-nav-label {{ flex: 1; }}
 
 /* ── Main content ── */
 .ll-page-header {{
     background: linear-gradient(135deg, {_T['header_bg']} 0%, {_T['nav_hover']} 100%);
-    border-radius: 12px; padding: 20px 28px; margin-bottom: 24px;
-    border-left: 5px solid {_T['accent']};
+    border-radius: 10px; padding: 18px 24px; margin-bottom: 20px;
+    border-left: 4px solid {_T['accent']};
     display: flex; align-items: center; justify-content: space-between;
 }}
 .ll-page-title {{
-    font-size: 1.6rem; font-weight: 800;
-    color: {_T['accent']} !important; margin: 0;
+    font-size: 1.5rem; font-weight: 800;
+    color: {_T['accent']} !important; margin: 0; letter-spacing: -0.3px;
 }}
 .ll-page-sub {{
-    font-size: 0.85rem; color: {_T['sidebar_text']}cc !important; margin: 2px 0 0 0;
+    font-size: 0.82rem; color: {_T['sidebar_text']}bb !important;
+    margin: 3px 0 0 0; font-weight: 400;
 }}
 .ll-badge {{
-    background: {_T['accent']}22; border: 1px solid {_T['accent']}44;
+    background: {_T['accent']}22; border: 1px solid {_T['accent']}55;
     border-radius: 20px; padding: 4px 12px;
-    font-size: 0.75rem; color: {_T['accent']} !important; font-weight: 600;
+    font-size: 0.72rem; color: {_T['accent']} !important;
+    font-weight: 600; letter-spacing: 0.3px; white-space: nowrap;
 }}
 
-/* ── Cards ── */
+/* ── Stat cards ── */
+.ll-stat-card {{
+    background: white; border-radius: 10px; padding: 20px 16px;
+    border: 1px solid #e9ecef;
+    border-top: 3px solid {_T['accent']};
+    text-align: center; box-shadow: 0 1px 6px rgba(0,0,0,0.05);
+}}
+.ll-stat-value {{
+    font-size: 2rem; font-weight: 800; color: #1a1a2e; line-height: 1;
+}}
+.ll-stat-label {{
+    font-size: 0.72rem; color: #8c9bab; text-transform: uppercase;
+    letter-spacing: 0.8px; margin-top: 6px; font-weight: 600;
+}}
+.ll-stat-icon {{ font-size: 1.4rem; margin-bottom: 6px; }}
+
+/* ── Metric cards ── */
 .metric-card {{
     background: #f8f9fa; border-radius: 10px; padding: 16px;
     border-left: 4px solid {_T['card_border']}; margin: 8px 0;
 }}
-.ll-stat-card {{
-    background: white; border-radius: 10px; padding: 20px;
-    border: 1px solid {_T['accent']}33;
-    border-top: 3px solid {_T['accent']};
-    text-align: center; box-shadow: 0 2px 8px rgba(0,0,0,0.06);
-}}
-.ll-stat-value {{
-    font-size: 2rem; font-weight: 800; color: {_T['section_color']};
-}}
-.ll-stat-label {{
-    font-size: 0.8rem; color: #6c757d; text-transform: uppercase;
-    letter-spacing: 0.5px; margin-top: 4px;
-}}
 
 /* ── Section headers ── */
 .section-header {{
-    font-size: 1.0rem; font-weight: 700; color: {_T['section_color']};
+    font-size: 0.95rem; font-weight: 700; color: {_T['section_color']};
     border-bottom: 2px solid {_T['card_border']}; padding-bottom: 4px;
     margin: 16px 0 8px 0;
 }}
@@ -201,13 +240,6 @@ st.markdown(f"""
 .flag-warning {{ background:#FFF3CD; border-radius:6px; padding:8px 12px; margin:4px 0; }}
 .flag-ok      {{ background:#D4EDDA; border-radius:6px; padding:8px 12px; margin:4px 0; }}
 .frs-gauge-label {{ font-size: 2.5rem; font-weight: 800; text-align: center; }}
-
-/* ── Theme selector ── */
-.ll-theme-label {{
-    font-size: 0.65rem; text-transform: uppercase; letter-spacing: 1px;
-    color: {_T['sidebar_text']}55 !important; padding: 8px 14px 4px 14px;
-    font-weight: 600;
-}}
 </style>
 """, unsafe_allow_html=True)
 
@@ -285,25 +317,26 @@ with st.sidebar:
     # ── Brand ─────────────────────────────────────────────────────────────────
     st.markdown(f"""
     <div class="ll-brand">
-        <div class="ll-brand-icon">🔍</div>
-        <div>
-            <div class="ll-brand-name">LedgerLens</div>
-            <div class="ll-brand-sub">AI Fraud Detection · India</div>
-        </div>
+        <div class="ll-brand-name">🔍 LedgerLens</div>
+        <div class="ll-brand-sub">AI Fraud Detection · India</div>
     </div>
     """, unsafe_allow_html=True)
 
-    # ── Nav ───────────────────────────────────────────────────────────────────
+    # ── Nav (HTML links + hidden Streamlit buttons for state) ─────────────────
     st.markdown('<div class="ll-nav-section">Navigation</div>', unsafe_allow_html=True)
     for icon, label, _tooltip in _NAV_ITEMS:
         is_active = st.session_state["page"] == label
-        css_class = "ll-nav-btn active" if is_active else "ll-nav-btn"
-        if st.button(
-            f"{icon}  {label}",
-            key=f"nav_{label}",
-            use_container_width=True,
-            type="primary" if is_active else "secondary",
-        ):
+        active_cls = " active" if is_active else ""
+        st.markdown(f"""
+        <div class="ll-nav-item{active_cls}" onclick="
+            var btns = window.parent.document.querySelectorAll('button[kind]');
+            for(var b of btns){{if(b.innerText.includes('{label}')){{b.click();break;}}}}
+        ">
+            <span class="ll-nav-icon">{icon}</span>
+            <span class="ll-nav-label">{label}</span>
+        </div>""", unsafe_allow_html=True)
+        # Hidden Streamlit button that the HTML onclick triggers
+        if st.button(label, key=f"nav_{label}", use_container_width=True):
             st.session_state["page"] = label
             st.rerun()
 
