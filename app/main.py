@@ -1698,7 +1698,10 @@ def _render_result(data, key_suffix=""):
 
     with col_summary:
         st.markdown("**AI Summary**")
-        st.info(frs.summary)
+        for _para in frs.summary.split("\n\n"):
+            _para = _para.strip()
+            if _para:
+                st.info(_para)
 
     st.divider()
 
@@ -2676,6 +2679,54 @@ def _build_bars_png(frs) -> bytes:
     return fig.to_image(format="png", scale=2)
 
 
+def _generate_gpt_narrative(co: str, yr: int, frs, results: dict) -> str:
+    """Generate a detailed GPT-4o analyst narrative for the PDF report."""
+    try:
+        import openai, os
+        api_key = os.getenv("OPENAI_API_KEY", "")
+        if not api_key:
+            return frs.summary  # fallback to rich static summary
+
+        client = openai.OpenAI(api_key=api_key)
+
+        feat_lines = "\n".join(
+            f"- {fid}: {getattr(res, 'score', res):.1f}/100 — {getattr(res, 'band', '')}"
+            for fid, res in results.items()
+            if hasattr(res, 'score') or isinstance(res, (int, float))
+        )
+        escalation_note = ""
+        if getattr(frs, "escalated", False):
+            escalation_note = f"\nNote: Band was escalated by rule engine. Reason: {frs.escalation_reason}"
+
+        prompt = f"""You are a senior forensic accounting analyst. Write a detailed risk assessment narrative for the following LedgerLens AI fraud detection analysis.
+
+Company: {co}
+Financial Year: FY{yr}
+Fraud Risk Score: {frs.frs:.1f}/100
+Risk Band: {frs.band} Risk{escalation_note}
+
+Feature Scores:
+{feat_lines}
+
+Write a professional 3-paragraph analyst narrative:
+1. Executive summary of the overall risk assessment and what it means
+2. Analysis of the key risk drivers — which features flagged and what they imply about potential manipulation
+3. Specific recommended actions for the analyst/auditor
+
+Keep language precise, professional, and avoid hedging excessively. Do not repeat the numbers robotically — interpret them. Max 250 words."""
+
+        resp = client.chat.completions.create(
+            model="gpt-4o",
+            messages=[{"role": "user", "content": prompt}],
+            max_tokens=400,
+            temperature=0.4,
+        )
+        return resp.choices[0].message.content.strip()
+    except Exception as e:
+        print(f"[DEBUG PDF] GPT narrative failed: {e}")
+        return frs.summary  # fallback to rich static summary
+
+
 def _generate_pdf_report(data: dict) -> bytes:
     from fpdf import FPDF
     import tempfile, os
@@ -2877,12 +2928,17 @@ def _generate_pdf_report(data: dict) -> bytes:
         pdf.line(15, pdf.get_y(), 195, pdf.get_y())
         pdf.ln(4)
 
-    # ── AI Summary ────────────────────────────────────────────────────────────
+    # ── AI Summary (GPT-4o narrative, falls back to rich static summary) ─────
     section_header(pdf, "AI Risk Assessment Summary")
     pdf.set_font("Helvetica", "", 10)
     pdf.set_text_color(0, 0, 0)
-    pdf.multi_cell(0, 6, _pdf_safe(frs.summary))
-    pdf.ln(4)
+    _narrative = _generate_gpt_narrative(co, yr, frs, results)
+    for _para in _narrative.split("\n\n"):
+        _para = _para.strip()
+        if _para:
+            pdf.multi_cell(0, 6, _pdf_safe(_para))
+            pdf.ln(3)
+    pdf.ln(2)
 
     # ── Disclaimer ────────────────────────────────────────────────────────────
     pdf.set_font("Helvetica", "I", 8)
