@@ -120,6 +120,29 @@ def fetch_yfinance(company: str, year: int, log=None, ticker_override: str = "")
         inc = ticker_obj.income_stmt
         cf  = ticker_obj.cashflow
 
+        # ── Detect currency mislabelling: yFinance sometimes reports currency=INR
+        # but actually returns USD-scale values for dual-listed Indian tickers (Infosys, Wipro).
+        # Heuristic: if raw revenue < 5e9 (i.e. result after /1e7 would be < 500 Cr),
+        # but the company has a known large market cap (> $10B), values are likely USD millions.
+        # Apply USD→INR correction in that case.
+        try:
+            raw_rev = 0.0
+            if inc is not None and not inc.empty:
+                for rname in ("Total Revenue", "Revenue"):
+                    matches = [r for r in inc.index if rname.lower() in r.lower()]
+                    if matches:
+                        v = inc.loc[matches[0], inc.columns[0]]
+                        if v and str(v) != "nan":
+                            raw_rev = float(v)
+                            break
+            mkt_cap = info.get("marketCap", 0) or 0
+            # If raw revenue < 1e11 (100,000 Cr absolute) AND market cap > $5B → likely USD
+            if currency != "USD" and raw_rev > 0 and raw_rev < 1e11 and mkt_cap > 5e9:
+                if log: log(f"  [yFinance] ⚠️  currency={currency} but raw_rev={raw_rev:.2e} looks like USD millions — applying USD→INR correction")
+                multiplier = USD_TO_INR / INR_TO_CR
+        except Exception:
+            pass  # keep original multiplier on any error
+
         def _val_yr(df, col_idx, *row_names):
             """Get value for a specific year column index."""
             if df is None or df.empty or col_idx >= len(df.columns):
