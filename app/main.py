@@ -931,12 +931,12 @@ def _tab_manual_input(use_sample=False):
 
             st.write("🎯 Computing Fraud Risk Score (FRS)…")
             frs = _run_frs(results)
-            st.write(f"✅ FRS computed: {frs.score:.1f}/100 — {frs.band}")
+            st.write(f"✅ FRS computed: {frs.frs:.1f}/100 — {frs.band}")
 
             run_id = str(uuid.uuid4())
             _db_create_run(run_id, "Reliance Industries Ltd", 2025, "annual", "manual_input")
             _db_save_scores(run_id, results, frs, "")
-            _qs_status.update(label=f"✅ Sample analysis complete! FRS: {frs.score:.1f}/100 — {frs.band}", state="complete", expanded=False)
+            _qs_status.update(label=f"✅ Sample analysis complete! FRS: {frs.frs:.1f}/100 — {frs.band}", state="complete", expanded=False)
         st.session_state["last_result"] = {
             "run_id": run_id, "company": "Reliance Industries Ltd", "year": 2025,
             "results": results, "frs": frs,
