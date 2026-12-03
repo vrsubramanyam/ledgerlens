@@ -693,6 +693,31 @@ def run_data_extractor(company: str, year: int, status_callback=None,
         log(f"  [DEBUG GPT] auditor_text = {repr(str(financials.get('auditor_text',''))[:150])}")
         log(f"  [DEBUG GPT] mda_text     = {repr(str(financials.get('mda_text',''))[:150])}")
         log(f"  [DEBUG GPT] related_party_summary = {repr(str(financials.get('related_party_summary',''))[:150])}")
+
+        # ── Zero-data guard: GPT returned keys but no actual numbers ──────────
+        _rev = financials.get("revenue_t", 0) or 0
+        _ta  = financials.get("total_assets_t", 0) or 0
+        if _rev == 0 and _ta == 0:
+            log(f"❌ GPT-4o returned zero financials for '{company}' — likely not an NSE/BSE listed company.")
+            _slug = company.strip().title()
+            return {
+                "financials": None,
+                "source": "none",
+                "error": (
+                    f"No financial data found for **{_slug}** FY{year}.\n\n"
+                    f"LedgerLens covers companies listed on **NSE or BSE** (Indian exchanges). "
+                    f"'{_slug}' may be listed on a foreign exchange (e.g. NASDAQ, NYSE, LSE) "
+                    f"or the name may not match the exchange listing exactly.\n\n"
+                    f"**Suggestions:**\n"
+                    f"- Try the NSE/BSE ticker directly (e.g. WIPRO, INFY, HDFCBANK)\n"
+                    f"- Use the **Ticker Override** field in Agent mode to specify the exact symbol\n"
+                    f"- Use **Manual Input** to paste financials from the annual report"
+                ),
+                "company": company,
+                "year": year,
+            }
+        # ── End zero-data guard ───────────────────────────────────────────────
+
         log(f"✅ **DataExtractorAgent** complete — source: {source_label}")
         return {
             "financials": _fill_and_validate(financials),
