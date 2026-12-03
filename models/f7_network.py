@@ -132,9 +132,17 @@ def compute(transactions: list, revenue: float,
     top_nodes = sorted(pr.items(), key=lambda x: -x[1])[:5]
 
     # Cycles (circular transactions = red flag)
+    # Only count suspicious cycles — exclude benign return flows like dividends/royalties
+    # A cycle is suspicious only if it involves loan, guarantee, or advance type edges
+    SUSPICIOUS_TYPES = {"loan", "guarantee", "advance", "unsecured_loan"}
     try:
-        cycles = list(nx.simple_cycles(G))
-        cycle_count = len(cycles)
+        all_cycles = list(nx.simple_cycles(G))
+        cycle_count = 0
+        for cycle in all_cycles:
+            # Check edges in the cycle for suspicious types
+            cycle_edges = [(cycle[i], cycle[(i+1) % len(cycle)]) for i in range(len(cycle))]
+            if any(G[u][v].get("ttype", "") in SUSPICIOUS_TYPES for u, v in cycle_edges):
+                cycle_count += 1
     except Exception:
         cycle_count = 0
 
@@ -147,14 +155,15 @@ def compute(transactions: list, revenue: float,
         flags.append(f"⚠ {cycle_count} circular transaction cycle(s) detected")
     if rpt_pct > 0.10:
         flags.append(f"⚠ RPT value = {rpt_pct:.1%} of revenue (> 10% threshold)")
-    if max_pr > 0.3:
+    if max_pr > 0.5:
         flags.append(f"⚠ High PageRank concentration: {top_nodes[0][0]} = {max_pr:.3f}")
 
     # Normalise: blend PageRank, cycle count, RPT %
-    pr_norm   = min(max_pr / 0.5, 1.0)
-    cyc_norm  = min(cycle_count / 5.0, 1.0)
+    # PageRank weight reduced — hub centrality is structural in conglomerates, not fraud signal alone
+    pr_norm   = min(max_pr / 0.6, 1.0)   # higher denominator = less sensitive to natural hubs
+    cyc_norm  = min(cycle_count / 3.0, 1.0)  # suspicious cycles (loan/guarantee only)
     rpt_norm  = min(rpt_pct / 0.20, 1.0)
-    normalised = float((0.4 * pr_norm + 0.3 * cyc_norm + 0.3 * rpt_norm) * 100)
+    normalised = float((0.25 * pr_norm + 0.45 * cyc_norm + 0.30 * rpt_norm) * 100)
 
     detail = (f"{G.number_of_nodes()} nodes, {G.number_of_edges()} edges. "
               f"PageRank max = {max_pr:.3f}. "

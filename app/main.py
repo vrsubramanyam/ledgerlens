@@ -591,6 +591,12 @@ def _render_new_analysis():
     if result_tab == 1 and "last_result" in st.session_state and not use_sample:
         st.success("✅ **Quick Start analysis complete! Click the ✏️ Manual Input tab below to see the full results dashboard.**")
 
+    # Show persisted Quick Start run log above tabs so it's visible on tab1 after rerun
+    if "qs_run_log" in st.session_state and result_tab == 1 and "last_result" in st.session_state:
+        with st.expander("⚙️ Quick Start run log — RIL FY2025", expanded=False):
+            for _line in st.session_state["qs_run_log"]:
+                st.write(_line)
+
     tab1, tab2, tab3 = st.tabs(["📄 PDF Upload (AI Extract)", "✏️ Manual Input ⚡" if use_sample else "✏️ Manual Input", "🤖 Agent Mode"])
 
     with tab1:
@@ -867,17 +873,21 @@ def _tab_manual_input(use_sample=False):
         _ril_num = {k: float(v) for k, v in RIL_FY2025.items() if isinstance(v, (int, float))}
         _ril_text = {k: v for k, v in RIL_FY2025.items() if isinstance(v, str)}
         fin = {"financials": _ril_num}
+        # Collect log lines so they survive st.rerun()
+        _qs_log = []
         with st.status("⚙️ Running 6 AI models on RIL FY2025 sample data…", expanded=True) as _qs_status:
-            st.write("📊 F4 — Beneish M-Score (earnings manipulation detection)…")
             from models import f4_beneish, f5_anomaly, f6_peer, f7_network, f8_auditor_nlp, f9_mda_tone
             f = fin["financials"]
             results = {}
+
+            st.write("📊 F4 — Beneish M-Score (earnings manipulation detection)…")
             try:
                 results["f4"] = f4_beneish.compute(f)
-                st.write(f"✅ F4 Beneish M-Score — score: {results['f4'].normalised:.1f}")
+                _msg = f"✅ F4 Beneish M-Score — score: {results['f4'].normalised:.1f}"
             except Exception as e:
                 results["f4"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
-                st.write(f"⚠️ F4 failed: {e}")
+                _msg = f"⚠️ F4 failed: {e}"
+            st.write(_msg); _qs_log.append(_msg)
 
             st.write("📈 F5 — Temporal Anomaly Detection (time-series analysis)…")
             try:
@@ -889,10 +899,11 @@ def _tab_manual_input(use_sample=False):
                     recv_g = (f.get("receivables_t",0)-f.get("receivables_t1",0))/max(f.get("receivables_t1",1),1)
                     score = min(max((recv_g-rev_g)*100+30,10),70)
                     results["f5"] = type("R",(),{"normalised":score,"detail":f"2-year data only.","flags":[],"is_anomaly":False})()
-                st.write(f"✅ F5 Temporal Anomaly — score: {results['f5'].normalised:.1f}")
+                _msg = f"✅ F5 Temporal Anomaly — score: {results['f5'].normalised:.1f}"
             except Exception as e:
                 results["f5"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
-                st.write(f"⚠️ F5 failed: {e}")
+                _msg = f"⚠️ F5 failed: {e}"
+            st.write(_msg); _qs_log.append(_msg)
 
             st.write("🏭 F6 — Peer Benchmarking (industry comparison)…")
             try:
@@ -905,38 +916,48 @@ def _tab_manual_input(use_sample=False):
                     "roa": f.get("net_income_t",0)/max(f.get("total_assets_t",1),1),
                 }
                 results["f6"] = f6_peer.compute(co_ratios, SAMPLE_PEERS)
-                st.write(f"✅ F6 Peer Benchmarking — score: {results['f6'].normalised:.1f}")
+                _msg = f"✅ F6 Peer Benchmarking — score: {results['f6'].normalised:.1f}"
             except Exception as e:
                 results["f6"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
-                st.write(f"⚠️ F6 failed: {e}")
+                _msg = f"⚠️ F6 failed: {e}"
+            st.write(_msg); _qs_log.append(_msg)
 
             st.write("🕸️ F7 — Related-Party Network Graph analysis…")
             try:
-                results["f7"] = f7_network.compute(f)
-                st.write(f"✅ F7 Network Graph — score: {results['f7'].normalised:.1f}")
+                from models.f7_network import RIL_TRANSACTIONS
+                results["f7"] = f7_network.compute(
+                    RIL_TRANSACTIONS,
+                    revenue=f.get("revenue_t", 1),
+                    related_party_text="",
+                )
+                _msg = f"✅ F7 Network Graph — score: {results['f7'].normalised:.1f}"
             except Exception as e:
                 results["f7"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
-                st.write(f"⚠️ F7 failed: {e}")
+                _msg = f"⚠️ F7 failed: {e}"
+            st.write(_msg); _qs_log.append(_msg)
 
             st.write("📝 F8 — Auditor Opinion NLP (FinBERT sentiment)…")
             try:
                 results["f8"] = f8_auditor_nlp.compute(_ril_text.get("auditor_text", ""))
-                st.write(f"✅ F8 Auditor NLP — score: {results['f8'].normalised:.1f}")
+                _msg = f"✅ F8 Auditor NLP — score: {results['f8'].normalised:.1f}"
             except Exception as e:
                 results["f8"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
-                st.write(f"⚠️ F8 failed: {e}")
+                _msg = f"⚠️ F8 failed: {e}"
+            st.write(_msg); _qs_log.append(_msg)
 
             st.write("💬 F9 — MD&A Tone Analysis (GPT-4o)…")
             try:
                 results["f9"] = f9_mda_tone.compute(_ril_text.get("mda_text", ""))
-                st.write(f"✅ F9 MD&A Tone — score: {results['f9'].normalised:.1f}")
+                _msg = f"✅ F9 MD&A Tone — score: {results['f9'].normalised:.1f}"
             except Exception as e:
                 results["f9"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
-                st.write(f"⚠️ F9 failed: {e}")
+                _msg = f"⚠️ F9 failed: {e}"
+            st.write(_msg); _qs_log.append(_msg)
 
             st.write("🎯 Computing Fraud Risk Score (FRS)…")
             frs = _run_frs(results)
-            st.write(f"✅ FRS computed: {frs.frs:.1f}/100 — {frs.band}")
+            _msg = f"✅ FRS computed: {frs.frs:.1f}/100 — {frs.band}"
+            st.write(_msg); _qs_log.append(_msg)
 
             run_id = str(uuid.uuid4())
             _db_create_run(run_id, "Reliance Industries Ltd", 2025, "annual", "manual_input")
@@ -946,6 +967,8 @@ def _tab_manual_input(use_sample=False):
             "run_id": run_id, "company": "Reliance Industries Ltd", "year": 2025,
             "results": results, "frs": frs,
         }
+        # Persist log so it can be shown after rerun
+        st.session_state["qs_run_log"] = _qs_log
         st.session_state["active_input_tab"] = 1
         st.rerun()
 
