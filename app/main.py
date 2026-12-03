@@ -17,7 +17,7 @@ load_dotenv()
 
 # ── App init ──────────────────────────────────────────────────────────────────
 st.set_page_config(
-    page_title="LedgerLens — Fraud Detection",
+    page_title="LedgerLens",
     page_icon="🔍",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -110,6 +110,7 @@ _NAV_ITEMS = [
     ("📊", "Run History",  "Past analyses & reports"),
     ("⚡", "Quick Start",  "Sample analysis walkthrough"),
     ("⚙️", "Settings",    "Data source & preferences"),
+    ("📖", "About",       "About LedgerLens"),
 ]
 
 # ── Styling ───────────────────────────────────────────────────────────────────
@@ -134,16 +135,36 @@ html, body, [class*="css"], .stApp, .stMarkdown, button, input, select, textarea
     color: {_T['sidebar_text']} !important;
     font-family: 'Inter', sans-serif !important;
 }}
-/* ── Keep sidebar collapse button visible ── */
-[data-testid="stSidebarCollapseButton"],
-[data-testid="stSidebarCollapseButton"] * {{
+/* ── Sidebar collapse/expand buttons ── */
+[data-testid="stSidebarCollapseButton"] button,
+[data-testid="collapsedControl"] button {{
+    background: transparent !important;
+    border: none !important;
+    position: relative !important;
+    width: 2rem !important;
+    height: 2rem !important;
     display: flex !important;
-    visibility: visible !important;
-    opacity: 1 !important;
+    align-items: center !important;
+    justify-content: center !important;
+    cursor: pointer !important;
 }}
-[data-testid="collapsedControl"] {{
-    display: flex !important;
-    visibility: visible !important;
+/* Hide the Material icon text */
+[data-testid="stSidebarCollapseButton"] button svg,
+[data-testid="stSidebarCollapseButton"] button span,
+[data-testid="collapsedControl"] button svg,
+[data-testid="collapsedControl"] button span {{
+    display: none !important;
+}}
+/* Show clean arrow instead */
+[data-testid="stSidebarCollapseButton"] button::after {{
+    content: "◀";
+    font-size: 1rem;
+    color: {_T['sidebar_text']};
+}}
+[data-testid="collapsedControl"] button::after {{
+    content: "▶";
+    font-size: 1rem;
+    color: #666;
 }}
 
 /* ── Nav buttons: secondary (inactive) ── */
@@ -596,7 +617,7 @@ def _ai_resolve_ticker(query: str) -> tuple:
 
 # Initialise page — query param wins over session state (survives anchor-nav reloads)
 if "page" not in st.session_state:
-    st.session_state["page"] = st.query_params.get("page", "Home")
+    st.session_state["page"] = st.query_params.get("page", "About")
 elif st.query_params.get("page") and st.query_params.get("page") != st.session_state["page"]:
     st.session_state["page"] = st.query_params["page"]
 # Keep query param in sync so the URL reflects current page
@@ -610,7 +631,7 @@ with st.sidebar:
 
     # ── Nav: pure st.button, active page gets type="primary" ─────────────────
     st.caption("NAVIGATION")
-    _active_page = st.session_state.get("page", "Home")
+    _active_page = st.session_state.get("page", "About")
     _qp = st.query_params.get("page", "")
     print(f"[DEBUG NAV] query_params={dict(st.query_params)}, session_page={_active_page}, _qp={_qp}")
     for icon, label, _tooltip in _NAV_ITEMS:
@@ -684,12 +705,254 @@ _PAGE_MAP = {
     "Run History":  "📊 Run History",
     "Quick Start":  "🏠 Home",   # redirect to home with sample
     "Settings":     "⚙️ Settings",
+    "About":        "📖 About",
 }
-page = _PAGE_MAP.get(st.session_state["page"], "🏠 Home")
+page = _PAGE_MAP.get(st.session_state["page"], "📖 About")
 
 # ══════════════════════════════════════════════════════════════════════════════
 # PAGE FUNCTIONS
 # ══════════════════════════════════════════════════════════════════════════════
+
+def _render_about():
+    """Render the LedgerLens product landing page inside the app."""
+    import streamlit.components.v1 as components
+    _about_html = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#F7F8FA;--bg2:#FFFFFF;--fg:#0D1117;--fg2:#4B5563;
+  --hero-bg:#050C18;--hero-fg:#E8EDF5;--accent:#1A6BF0;
+  --accent-light:#EEF4FF;--border:rgba(0,0,0,0.08);--card-bg:#FFFFFF;
+  --font-display:'Inter',sans-serif;--font-body:'Inter',sans-serif;
+}
+body{font-family:var(--font-body);font-size:15px;line-height:1.6;background:var(--bg);color:var(--fg)}
+/* hero */
+.hero{background:var(--hero-bg);color:var(--hero-fg);padding:3.5rem 1.5rem 3.5rem;position:relative;overflow:hidden}
+.hero::before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse 60% 50% at 70% 50%,rgba(26,107,240,0.14) 0%,transparent 70%);pointer-events:none}
+.hero-inner{max-width:1050px;margin:0 auto;display:grid;grid-template-columns:1fr 1fr;gap:3rem;align-items:center}
+@media(max-width:680px){.hero-inner{grid-template-columns:1fr;gap:2rem}}
+.hero-eyebrow{display:inline-flex;align-items:center;gap:.5rem;font-size:.72rem;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--accent);background:rgba(26,107,240,.12);border:1px solid rgba(26,107,240,.3);padding:.28rem .7rem;border-radius:2rem;margin-bottom:1.25rem}
+.hero h1{font-family:'Inter',sans-serif;font-size:clamp(1.9rem,4vw,2.9rem);font-weight:800;line-height:1.1;letter-spacing:-.03em;margin-bottom:1rem}
+.hero h1 span{color:var(--accent)}
+.hero-desc{font-size:1rem;color:rgba(232,237,245,.72);line-height:1.7;margin-bottom:1.75rem;max-width:44ch}
+.btn-primary{background:var(--accent);color:#fff;font-weight:600;font-size:.9rem;padding:.65rem 1.5rem;border-radius:.4rem;border:none;cursor:pointer;text-decoration:none;display:inline-block}
+/* score card */
+.hero-visual{display:flex;justify-content:center}
+.score-card{background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1);border-radius:.9rem;padding:1.5rem;width:100%;max-width:310px;backdrop-filter:blur(8px)}
+.score-card-header{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:1.1rem}
+.score-company{font-family:var(--font-display);font-weight:700;font-size:1rem;color:var(--hero-fg)}
+.score-year{font-size:.75rem;color:rgba(232,237,245,.5);margin-top:.12rem}
+.score-badge{background:rgba(220,38,38,.15);color:#F87171;border:1px solid rgba(220,38,38,.3);font-size:.68rem;font-weight:700;letter-spacing:.06em;padding:.18rem .55rem;border-radius:2rem}
+.score-number{font-family:'Inter',sans-serif;font-size:3rem;font-weight:800;letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:#F87171;line-height:1;margin-bottom:.2rem}
+.score-label{font-size:.75rem;color:rgba(232,237,245,.5);margin-bottom:1rem}
+.fbar{display:flex;align-items:center;gap:.55rem;margin-bottom:.4rem}
+.fbar-label{font-size:.68rem;color:rgba(232,237,245,.6);width:2.2rem;flex-shrink:0}
+.fbar-track{flex:1;height:4px;background:rgba(255,255,255,.08);border-radius:99px;overflow:hidden}
+.fbar-fill{height:100%;border-radius:99px;background:#1A6BF0}
+.fbar-val{font-size:.68rem;color:rgba(232,237,245,.6);width:1.8rem;text-align:right}
+/* stats */
+.stats-bar{background:#1A6BF0;color:#fff;padding:1rem 1.5rem}
+.stats-inner{max-width:1050px;margin:0 auto;display:flex;justify-content:space-around;gap:1rem;flex-wrap:wrap}
+.stat{text-align:center}
+.stat-n{font-family:'Inter',sans-serif;font-size:1.6rem;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;line-height:1}
+.stat-l{font-size:.73rem;opacity:.82;margin-top:.15rem}
+/* sections */
+section{padding:3.5rem 1.5rem}
+.section-inner{max-width:1050px;margin:0 auto}
+.section-eyebrow{font-size:.7rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin-bottom:.6rem}
+.section-title{font-family:'Inter',sans-serif;font-size:clamp(1.4rem,3vw,2rem);font-weight:800;line-height:1.15;letter-spacing:-.025em;margin-bottom:.9rem}
+.section-sub{font-size:.95rem;color:var(--fg2);max-width:54ch;line-height:1.7}
+/* models */
+.models-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1rem;margin-top:2.5rem}
+@media(max-width:820px){.models-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:520px){.models-grid{grid-template-columns:1fr}}
+.model-card{background:var(--card-bg);border:1px solid var(--border);border-radius:.65rem;padding:1.25rem}
+.model-id{font-family:var(--font-display);font-size:.7rem;font-weight:700;letter-spacing:.08em;color:var(--accent);margin-bottom:.4rem}
+.model-name{font-weight:700;font-size:.92rem;margin-bottom:.35rem}
+.model-desc{font-size:.82rem;color:var(--fg2);line-height:1.6}
+.model-weight{display:inline-block;margin-top:.6rem;font-size:.68rem;font-weight:600;background:var(--accent-light);color:var(--accent);padding:.18rem .5rem;border-radius:2rem}
+/* how it works */
+.how-bg{background:var(--bg2)}
+.steps{display:flex;flex-direction:column;gap:0;margin-top:2.5rem;position:relative}
+.steps::before{content:"";position:absolute;left:1.6rem;top:.4rem;bottom:.4rem;width:2px;background:linear-gradient(to bottom,#1A6BF0,rgba(26,107,240,.1))}
+.step{display:flex;gap:1.5rem;align-items:flex-start;padding:0 0 2rem}
+.step:last-child{padding-bottom:0}
+.step-num{flex-shrink:0;width:3.2rem;height:3.2rem;background:#1A6BF0;color:#fff;font-family:var(--font-display);font-weight:800;font-size:.9rem;border-radius:50%;display:flex;align-items:center;justify-content:center;position:relative;z-index:1;box-shadow:0 0 0 4px var(--bg2)}
+.step-body h3{font-family:var(--font-display);font-weight:700;font-size:1rem;margin-bottom:.35rem}
+.step-body p{font-size:.875rem;color:var(--fg2);line-height:1.65}
+/* bands */
+.bands{display:grid;grid-template-columns:repeat(4,1fr);gap:.9rem;margin-top:2.5rem}
+@media(max-width:680px){.bands{grid-template-columns:repeat(2,1fr)}}
+.band-card{border-radius:.65rem;padding:1.25rem;border:1px solid var(--border)}
+.band-low{background:rgba(22,163,74,.06);--bc:#16A34A}
+.band-mod{background:rgba(202,138,4,.06);--bc:#CA8A04}
+.band-high{background:rgba(234,88,12,.06);--bc:#EA580C}
+.band-crit{background:rgba(220,38,38,.06);--bc:#DC2626}
+.band-range{font-family:'Inter',sans-serif;font-size:1.3rem;font-weight:800;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:var(--bc);margin-bottom:.35rem}
+.band-name{font-weight:700;font-size:.9rem;color:var(--bc);margin-bottom:.35rem}
+.band-desc{font-size:.78rem;color:var(--fg2);line-height:1.6}
+/* hitl */
+.hitl-grid{display:grid;grid-template-columns:1fr 1fr;gap:2.5rem;align-items:start;margin-top:2.5rem}
+@media(max-width:680px){.hitl-grid{grid-template-columns:1fr}}
+.gate-list{display:flex;flex-direction:column;gap:.6rem}
+.gate-item{display:flex;gap:.85rem;align-items:flex-start;padding:.85rem;background:var(--card-bg);border:1px solid var(--border);border-radius:.55rem}
+.gate-id{flex-shrink:0;width:1.9rem;height:1.9rem;background:#1A6BF0;color:#fff;font-family:var(--font-display);font-weight:700;font-size:.68rem;border-radius:.3rem;display:flex;align-items:center;justify-content:center}
+.gate-id.auto{background:#16A34A}
+.gate-body-name{font-weight:600;font-size:.85rem}
+.gate-body-desc{font-size:.75rem;color:var(--fg2);margin-top:.12rem}
+.hitl-why h3{font-family:var(--font-display);font-weight:700;font-size:1.15rem;margin-bottom:.85rem}
+.hitl-why p{font-size:.88rem;color:var(--fg2);line-height:1.7;margin-bottom:.85rem}
+/* features */
+.features-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1.25rem;margin-top:2.5rem}
+@media(max-width:820px){.features-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:520px){.features-grid{grid-template-columns:1fr}}
+.feat-card{padding:1.25rem;background:var(--card-bg);border:1px solid var(--border);border-radius:.65rem}
+.feat-icon{font-size:1.4rem;margin-bottom:.6rem}
+.feat-title{font-weight:700;font-size:.9rem;margin-bottom:.35rem}
+.feat-desc{font-size:.8rem;color:var(--fg2);line-height:1.6}
+/* footer */
+footer{background:var(--hero-bg);color:rgba(232,237,245,.5);padding:2rem 1.5rem}
+.footer-inner{max-width:1050px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.85rem}
+.footer-logo{font-family:var(--font-display);font-weight:800;font-size:1rem;color:#fff}
+.footer-note{font-size:.78rem}
+</style>
+</head>
+<body>
+<!-- HERO -->
+<div class="hero">
+  <div class="hero-inner">
+    <div>
+      <div class="hero-eyebrow">IIT Kanpur · AIPL Group Project</div>
+      <h1>AI-Powered <span>Fraud Risk</span> Detection for Indian Markets</h1>
+      <p class="hero-desc">LedgerLens analyses NSE-listed company filings with six AI models — Beneish M-Score, FinBERT, GPT-4o, and more — producing a transparent Fraud Risk Score with mandatory analyst review gates.</p>
+    </div>
+    <div class="hero-visual">
+      <div class="score-card">
+        <div class="score-card-header">
+          <div><div class="score-company">Rajesh Exports</div><div class="score-year">FY 2024 · Annual Report</div></div>
+          <div class="score-badge">HIGH RISK</div>
+        </div>
+        <div class="score-number">57.6</div>
+        <div class="score-label">Fraud Risk Score / 100</div>
+        <div class="fbar"><span class="fbar-label">F4</span><div class="fbar-track"><div class="fbar-fill" style="width:71.5%;background:#EF4444"></div></div><span class="fbar-val">71.5</span></div>
+        <div class="fbar"><span class="fbar-label">F5</span><div class="fbar-track"><div class="fbar-fill" style="width:47.4%"></div></div><span class="fbar-val">47.4</span></div>
+        <div class="fbar"><span class="fbar-label">F6</span><div class="fbar-track"><div class="fbar-fill" style="width:55.9%;background:#F97316"></div></div><span class="fbar-val">55.9</span></div>
+        <div class="fbar"><span class="fbar-label">F7</span><div class="fbar-track"><div class="fbar-fill" style="width:73%;background:#EF4444"></div></div><span class="fbar-val">73.0</span></div>
+        <div class="fbar"><span class="fbar-label">F8</span><div class="fbar-track"><div class="fbar-fill" style="width:65%;background:#F97316"></div></div><span class="fbar-val">65.0</span></div>
+        <div class="fbar"><span class="fbar-label">F9</span><div class="fbar-track"><div class="fbar-fill" style="width:12%;background:#22C55E"></div></div><span class="fbar-val">12.0</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<!-- STATS -->
+<div class="stats-bar">
+  <div class="stats-inner">
+    <div class="stat"><div class="stat-n">6</div><div class="stat-l">AI Models in Parallel</div></div>
+    <div class="stat"><div class="stat-n">NSE+BSE</div><div class="stat-l">Exchange Coverage</div></div>
+    <div class="stat"><div class="stat-n">5</div><div class="stat-l">HITL Review Gates</div></div>
+    <div class="stat"><div class="stat-n">100%</div><div class="stat-l">Analyst Sign-off Required</div></div>
+  </div>
+</div>
+<!-- MODELS -->
+<section>
+  <div class="section-inner">
+    <div class="section-eyebrow">The Engine</div>
+    <h2 class="section-title">Six AI Models, One Composite Score</h2>
+    <p class="section-sub">Every analysis runs F4 through F9 in parallel — quantitative accounting ratios, time-series anomalies, peer benchmarks, related-party network analysis, auditor sentiment, and management tone — weighted and combined into a single explainable FRS.</p>
+    <div class="models-grid">
+      <div class="model-card"><div class="model-id">F4 · BENEISH M-SCORE</div><div class="model-name">Earnings Manipulation</div><div class="model-desc">Eight financial ratios adapted from Beneish's original model, recalibrated for Indian GAAP reporting conventions and INR scale.</div><span class="model-weight">30% weight</span></div>
+      <div class="model-card"><div class="model-id">F5 · TEMPORAL ANOMALY</div><div class="model-name">Time-Series Deviation</div><div class="model-desc">Z-score analysis across three financial years, flagging abrupt shifts in key ratios that deviate from the company's own historical pattern.</div><span class="model-weight">20% weight</span></div>
+      <div class="model-card"><div class="model-id">F6 · PEER BENCHMARKING</div><div class="model-name">Industry Percentile</div><div class="model-desc">Ranks each company against NSE sector peers on profitability, leverage, and working-capital metrics — isolating outliers from industry norms.</div><span class="model-weight">15% weight</span></div>
+      <div class="model-card"><div class="model-id">F7 · NETWORK GRAPH</div><div class="model-name">Related-Party Risk</div><div class="model-desc">NLP extraction of related-party transactions from disclosures, scored on volume, opacity, and centrality to promoter-linked entities.</div><span class="model-weight">10% weight</span></div>
+      <div class="model-card"><div class="model-id">F8 · AUDITOR NLP</div><div class="model-name">Audit Opinion Sentiment</div><div class="model-desc">FinBERT classifies auditor opinion paragraphs — qualified, adverse, emphasis-of-matter — and penalises risk proportional to severity.</div><span class="model-weight">15% weight</span></div>
+      <div class="model-card"><div class="model-id">F9 · MD&A TONE</div><div class="model-name">Management Commentary</div><div class="model-desc">GPT-4o analyses MD&A language for optimism-performance divergence, hedging, and obfuscation patterns linked to earnings management.</div><span class="model-weight">10% weight</span></div>
+    </div>
+  </div>
+</section>
+<!-- HOW IT WORKS -->
+<section class="how-bg">
+  <div class="section-inner">
+    <div class="section-eyebrow">Pipeline</div>
+    <h2 class="section-title">From Filing to Risk Report in Minutes</h2>
+    <p class="section-sub">Enter a company name or upload an annual report PDF. Six specialised agents run in sequence — extracting, enriching, scoring, gating, explaining, and answering questions — pausing for mandatory analyst review whenever a risk gate fires.</p>
+    <div class="steps">
+      <div class="step"><div class="step-num">1</div><div class="step-body"><h3>DataExtractorAgent</h3><p>Fetches financials from yFinance, NSE Direct, BSE Direct, SEBI, or GPT-4o — tries all sources in priority order and falls back automatically. Extracts auditor text, MD&A narrative, and related-party disclosures.</p></div></div>
+      <div class="step"><div class="step-num">2</div><div class="step-body"><h3>FilingLinksAgent</h3><p>Resolves company names to BSE/NSE ticker symbols, fetches annual report filing URLs from exchange portals, and stages PDF documents for downstream extraction.</p></div></div>
+      <div class="step"><div class="step-num">3</div><div class="step-body"><h3>FraudScorerAgent</h3><p>Runs F4–F9 models concurrently using ThreadPoolExecutor, normalises each to a 0–100 scale, applies weighted aggregation, and evaluates escalation rules (Rule A: boundary breach, Rule B: multi-high elevation).</p></div></div>
+      <div class="step"><div class="step-num">4</div><div class="step-body"><h3>ReviewGateAgent</h3><p>Enforces 5 HITL checkpoints — G1 (data quality), G2 (high Beneish), G3 (multi-model elevation), G4 (critical FRS), G5 (final approval) — pausing the pipeline for mandatory analyst sign-off at each trigger.</p></div></div>
+      <div class="step"><div class="step-num">5</div><div class="step-body"><h3>ExplainerAgent</h3><p>Computes SHAP-style feature contributions and generates a GPT-4o narrative covering risk summary, key drivers, escalation context, and analyst recommendation.</p></div></div>
+      <div class="step"><div class="step-num">6</div><div class="step-body"><h3>ExecutiveQAAgent</h3><p>Claude Sonnet-powered Q&A over the completed analysis — analysts can ask natural language questions about scores, red flags, peer comparisons, and regulatory implications.</p></div></div>
+    </div>
+  </div>
+</section>
+<!-- BANDS -->
+<section>
+  <div class="section-inner">
+    <div class="section-eyebrow">Risk Bands</div>
+    <h2 class="section-title">What the Score Means</h2>
+    <div class="bands">
+      <div class="band-card band-low"><div class="band-range">0 – 30</div><div class="band-name">Low Risk</div><div class="band-desc">No material red flags. Standard monitoring cadence recommended.</div></div>
+      <div class="band-card band-mod"><div class="band-range">31 – 50</div><div class="band-name">Moderate Risk</div><div class="band-desc">One or more elevated sub-scores. Enhanced scrutiny on next filing cycle.</div></div>
+      <div class="band-card band-high"><div class="band-range">51 – 70</div><div class="band-name">High Risk</div><div class="band-desc">Multiple models flagging. Analyst review mandatory before report is finalised.</div></div>
+      <div class="band-card band-crit"><div class="band-range">71 – 100</div><div class="band-name">Critical Risk</div><div class="band-desc">Severe signals across models. Escalation to compliance committee and deep-dive audit triggered.</div></div>
+    </div>
+  </div>
+</section>
+<!-- HITL -->
+<section class="how-bg">
+  <div class="section-inner">
+    <div class="section-eyebrow">Human-in-the-Loop</div>
+    <h2 class="section-title">AI Flags. Analysts Decide.</h2>
+    <div class="hitl-grid">
+      <div class="gate-list">
+        <div class="gate-item"><div class="gate-id">G1</div><div><div class="gate-body-name">Data Quality Check</div><div class="gate-body-desc">Always fires after extraction. Analyst verifies extracted financial data before scoring begins.</div></div></div>
+        <div class="gate-item"><div class="gate-id">G2</div><div><div class="gate-body-name">High Beneish Score Alert</div><div class="gate-body-desc">Fires when F4 Beneish M-Score exceeds 70. Analyst must approve to continue.</div></div></div>
+        <div class="gate-item"><div class="gate-id">G3</div><div><div class="gate-body-name">Multi-Model Elevation</div><div class="gate-body-desc">Fires when three or more feature scores exceed 60. Signals systemic risk.</div></div></div>
+        <div class="gate-item"><div class="gate-id">G4</div><div><div class="gate-body-name">Critical FRS Threshold</div><div class="gate-body-desc">Fires when overall FRS exceeds 65. Full escalation protocol activated.</div></div></div>
+        <div class="gate-item"><div class="gate-id">G5</div><div><div class="gate-body-name">Final Report Gate</div><div class="gate-body-desc">Always fires. Analyst gives final approval before the PDF report is generated and stored.</div></div></div>
+      </div>
+      <div class="hitl-why">
+        <h3>Why mandatory gates matter</h3>
+        <p>Financial fraud detection is high-stakes. LedgerLens doesn't auto-approve — every run lands in the Review Queue as Pending, and a qualified analyst has the final word.</p>
+        <p>The Review Queue tracks every run from pipeline start to analyst sign-off. Paused runs clearly show which gate fired and what action is needed.</p>
+        <p>Escalation rules catch edge cases: Rule A flags runs where the FRS sits just below a threshold boundary; Rule B flags runs where multiple sub-scores are elevated even if the composite is not.</p>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- FEATURES -->
+<section>
+  <div class="section-inner">
+    <div class="section-eyebrow">Platform</div>
+    <h2 class="section-title">Built for Analyst Workflow</h2>
+    <div class="features-grid">
+      <div class="feat-card"><div class="feat-icon">🤖</div><div class="feat-title">AI Agent Pipeline</div><div class="feat-desc">Enter a company name and year — the full pipeline runs automatically. Covers any NSE/BSE-listed company via dynamic ticker resolution, with GPT-4o fallback for unlisted names.</div></div>
+      <div class="feat-card"><div class="feat-icon">📄</div><div class="feat-title">PDF Annual Report Upload</div><div class="feat-desc">Upload any NSE/BSE annual report PDF. Text extraction, table parsing, and financial data identification run before scoring.</div></div>
+      <div class="feat-card"><div class="feat-icon">✏️</div><div class="feat-title">Manual Data Input</div><div class="feat-desc">Enter financial data directly for companies not covered by automated extraction, or to override specific data points.</div></div>
+      <div class="feat-card"><div class="feat-icon">📋</div><div class="feat-title">Review Queue</div><div class="feat-desc">Every run lands as Pending. Analysts review FRS, feature scores, and AI summary before approving or rejecting.</div></div>
+      <div class="feat-card"><div class="feat-icon">🧠</div><div class="feat-title">Explainability</div><div class="feat-desc">SHAP feature contributions, a four-paragraph AI narrative, and FinBERT auditor sentiment — not just a score, but a reasoned case.</div></div>
+      <div class="feat-card"><div class="feat-icon">📊</div><div class="feat-title">Run History & PDF Reports</div><div class="feat-desc">Full audit trail of every analysis. Download a branded PDF report per run, suitable for regulatory submissions and committee presentations.</div></div>
+    </div>
+  </div>
+</section>
+<!-- FOOTER -->
+<footer>
+  <div class="footer-inner">
+    <div class="footer-logo">LedgerLens</div>
+    <div class="footer-note">IIT Kanpur · AIPL Group Project · December 2026 · Built for Indian listed company analysis</div>
+  </div>
+</footer>
+</body>
+</html>
+"""
+    components.html(_about_html, height=4800, scrolling=True)
+
 
 def _render_home():
     _T = _THEMES[st.session_state.get("theme_name", "🌊 Navy & Gold")]
@@ -755,13 +1018,27 @@ def _render_home():
 
 
 def _render_new_analysis():
-    st.markdown("""
+    # ── Determine current step badge ──────────────────────────────────────────
+    _has_result      = "last_result" in st.session_state
+    _pending_gate    = st.session_state.get("hitl_pending_gate")
+    _pending_run     = st.session_state.get("pending_run")
+
+    if _has_result:
+        _step_label = "Step 5 of 5 — Result Ready"
+    elif _pending_gate:
+        _step_label = "Step 4 of 5 — HITL Gate Review"
+    elif _pending_run:
+        _step_label = "Step 2 of 5 — Review Extracted Data"
+    else:
+        _step_label = "Step 1 of 5 — Upload / Enter Data"
+
+    st.markdown(f"""
     <div class="ll-page-header">
         <div>
             <div class="ll-page-title">📤 New Analysis</div>
             <div class="ll-page-sub">Upload annual report PDFs or use AI Agent to fetch and analyse filings</div>
         </div>
-        <div class="ll-badge">Step 1 of 5</div>
+        <div class="ll-badge">{_step_label}</div>
     </div>
     """, unsafe_allow_html=True)
 
@@ -2019,14 +2296,68 @@ def _render_result(data, key_suffix=""):
     if chat_key not in st.session_state:
         st.session_state[chat_key] = []
 
-    # Suggested questions
-    suggestions = [
-        "Why is the Beneish M-Score so high?",
-        "What are the top 3 red flags in this analysis?",
-        "How does this company compare to industry peers?",
-        "What actions should the audit committee take?",
-        "Is this risk level normal for this sector?",
-    ]
+    # ── Dynamic suggested questions based on actual analysis ─────────────────
+    _feat_names = {
+        "F4": "Beneish M-Score", "F5": "Temporal Anomaly",
+        "F6": "Peer Benchmarking", "F7": "Related-Party Network",
+        "F8": "Auditor NLP", "F9": "MD&A Tone",
+    }
+    _fscores = frs.feature_scores if hasattr(frs, "feature_scores") else {}
+    _band    = frs.band if hasattr(frs, "band") else "Moderate"
+    _frs_val = frs.frs  if hasattr(frs, "frs")  else 50.0
+
+    # Sort features high→low; fall back to fixed order if no scores
+    _sorted_feats = sorted(_fscores.items(), key=lambda x: x[1], reverse=True) if _fscores else []
+    _top_fid   = _sorted_feats[0][0]  if _sorted_feats else "F4"
+    _top_score = _sorted_feats[0][1]  if _sorted_feats else 50
+    _low_fid   = _sorted_feats[-1][0] if _sorted_feats else "F9"
+    _low_score = _sorted_feats[-1][1] if _sorted_feats else 50
+    _n_elevated = sum(1 for _, s in _sorted_feats if s > 60)
+    _n_low      = sum(1 for _, s in _sorted_feats if s < 35)
+    _top_name  = _feat_names.get(_top_fid, _top_fid)
+    _low_name  = _feat_names.get(_low_fid, _low_fid)
+
+    suggestions = []
+
+    # Q1 — always about the top-scoring (worst) model, with actual number
+    suggestions.append(
+        f"{_top_name} is the highest risk factor at {_top_score:.0f}/100 for {co} — what does that mean?"
+    )
+
+    # Q2 — varies by band
+    if _band == "Critical":
+        suggestions.append(f"FRS is {_frs_val:.0f}/100 (Critical) — what immediate actions should the audit committee take for {co}?")
+    elif _band == "High":
+        suggestions.append(f"FRS is {_frs_val:.0f}/100 (High Risk) for {co} — what should analysts investigate first?")
+    elif _band == "Moderate":
+        suggestions.append(f"FRS is {_frs_val:.0f}/100 (Moderate) for {co} — which specific sub-scores are driving this?")
+    else:
+        suggestions.append(f"FRS is {_frs_val:.0f}/100 (Low Risk) for {co} — are there any early warning signs to watch?")
+
+    # Q3 — Beneish-specific if notable, else peer comparison
+    _f4 = _fscores.get("F4", 50)
+    if _f4 > 65:
+        suggestions.append(f"Beneish M-Score of {_f4:.0f}/100 suggests earnings manipulation risk — which of the 8 Beneish ratios are flagging?")
+    elif _f4 < 35:
+        suggestions.append(f"Beneish M-Score is low at {_f4:.0f}/100 for {co} — does this rule out earnings manipulation entirely?")
+    else:
+        suggestions.append(f"How does {co}'s financial profile compare to its NSE sector peers on leverage and profitability?")
+
+    # Q4 — multi-model elevation OR lowest-scoring model
+    if _n_elevated >= 3:
+        suggestions.append(f"{_n_elevated} of 6 models are elevated for {co} — does this indicate a systemic issue or data quality problem?")
+    elif _n_low >= 2:
+        suggestions.append(f"{_low_name} scored low at {_low_score:.0f}/100 — what does a low score on this model tell us?")
+    else:
+        _f8 = _fscores.get("F8", 50)
+        suggestions.append(f"Auditor NLP score is {_f8:.0f}/100 — were there any qualifications or emphasis-of-matter paragraphs in the audit report?")
+
+    # Q5 — forward-looking / action
+    if _band in ("High", "Critical"):
+        suggestions.append(f"What regulatory or compliance implications does a {_band} risk rating carry for {co} under SEBI guidelines?")
+    else:
+        suggestions.append(f"What financial data for {co} FY{yr} had the biggest impact on the final FRS score?")
+
     st.markdown("**Suggested questions:**")
     scols = st.columns(len(suggestions))
     for i, suggestion in enumerate(suggestions):
@@ -3307,3 +3638,5 @@ elif page == "📊 Run History":
     _render_history()
 elif page == "⚙️ Settings":
     _render_settings()
+elif page == "📖 About":
+    _render_about()
