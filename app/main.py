@@ -587,30 +587,27 @@ def _render_new_analysis():
         </div>
         """, unsafe_allow_html=True)
 
+    # Show banner when Quick Start result is ready (Streamlit always opens tab1 on rerun)
+    if result_tab == 1 and "last_result" in st.session_state and not use_sample:
+        st.success("✅ **Quick Start analysis complete! Click the ✏️ Manual Input tab below to see the full results dashboard.**")
+
     tab1, tab2, tab3 = st.tabs(["📄 PDF Upload (AI Extract)", "✏️ Manual Input ⚡" if use_sample else "✏️ Manual Input", "🤖 Agent Mode"])
 
     with tab1:
-        _tab_pdf_upload(False)   # never pre-fill PDF tab with sample
+        _tab_pdf_upload(False)
         if result_tab == 0 and "last_result" in st.session_state:
-            _render_result(st.session_state["last_result"])
+            _render_result(st.session_state["last_result"], key_suffix="t1")
 
     with tab2:
         _tab_manual_input(use_sample)
         if result_tab == 1 and "last_result" in st.session_state:
-            _render_result(st.session_state["last_result"])
+            _render_result(st.session_state["last_result"], key_suffix="t2")
 
     with tab3:
         _tab_agent_mode()
         if result_tab == 2 and "last_result" in st.session_state:
-            _render_result(st.session_state["last_result"])
+            _render_result(st.session_state["last_result"], key_suffix="t3")
 
-    # ── Quick Start result: also render BELOW tabs so it's visible without clicking tab2 ──
-    # Streamlit cannot programmatically focus a tab, so after Quick Start auto-run we show
-    # the result here too, with a clear header, so user doesn't miss it.
-    if result_tab == 1 and "last_result" in st.session_state and not use_sample:
-        st.markdown("---")
-        st.markdown("### ⚡ Quick Start Results — Scroll down or click '✏️ Manual Input' tab above")
-        _render_result(st.session_state["last_result"])
 
 
 def _tab_pdf_upload(use_sample=False):
@@ -950,9 +947,7 @@ def _tab_manual_input(use_sample=False):
             "results": results, "frs": frs,
         }
         st.session_state["active_input_tab"] = 1
-        st.success("✅ Sample analysis complete! Results below ↓")
-        # No st.rerun() — render result immediately in-place so tab focus is preserved
-        _render_result(st.session_state["last_result"])
+        st.rerun()
 
     # ── Company search with suggestions (OUTSIDE form for reactivity) ─────────
     mn_search_col, mn_year_col = st.columns([3, 1])
@@ -1537,12 +1532,13 @@ def _tab_agent_mode():
         st.warning("Please enter a company name or NSE symbol.")
 
 
-def _render_result(data):
+def _render_result(data, key_suffix=""):
     """Render the full FRS result dashboard."""
     frs    = data["frs"]
     res    = data["results"]
     co     = data["company"]
     yr     = data["year"]
+    _key   = f"{data.get('run_id','')}_{key_suffix}"
 
     st.divider()
     st.markdown(f"## 📊 Analysis Result — {co} FY{yr}")
@@ -1569,7 +1565,7 @@ def _render_result(data):
             }
         ))
         fig.update_layout(height=250, margin=dict(t=30, b=0, l=10, r=10))
-        st.plotly_chart(fig, width="stretch", key=f"gauge_{data.get('run_id','')}")
+        st.plotly_chart(fig, width="stretch", key=f"gauge_{_key}")
 
     with col_band:
         st.markdown(f"<div style='text-align:center;font-size:3rem'>{frs.band_emoji}</div>",
@@ -1671,7 +1667,7 @@ def _render_result(data):
         shapes=[dict(type="line", x0=-0.5, x1=5.5, y0=60, y1=60,
                      line=dict(color="red", dash="dash", width=2))]
     )
-    st.plotly_chart(fig2, width="stretch", key=f"bars_{data.get('run_id','')}")
+    st.plotly_chart(fig2, width="stretch", key=f"bars_{_key}")
 
     # ── Detail expanders per feature ──────────────────────────────────────────
     st.markdown("### Feature Details")
@@ -1723,8 +1719,8 @@ def _render_result(data):
     scols = st.columns(len(suggestions))
     for i, suggestion in enumerate(suggestions):
         with scols[i]:
-            if st.button(suggestion, key=f"sugg_{run_id}_{i}"):
-                st.session_state[f"qa_input_{run_id}"] = suggestion
+            if st.button(suggestion, key=f"sugg_{_key}_{i}"):
+                st.session_state[f"qa_input_{_key}"] = suggestion
 
     # Chat history display
     for turn in st.session_state[chat_key]:
@@ -1734,11 +1730,11 @@ def _render_result(data):
     # Input
     user_q = st.chat_input(
         "Ask anything about this analysis...",
-        key=f"qa_chat_{run_id}",
+        key=f"qa_chat_{_key}",
     )
     # Also check if a suggestion was clicked
-    if not user_q and f"qa_input_{run_id}" in st.session_state:
-        user_q = st.session_state.pop(f"qa_input_{run_id}")
+    if not user_q and f"qa_input_{_key}" in st.session_state:
+        user_q = st.session_state.pop(f"qa_input_{_key}")
 
     if user_q:
         # Show user message
@@ -1770,6 +1766,7 @@ def _render_result(data):
         data=pdf_bytes,
         file_name=f"LedgerLens_{co.replace(' ','_')}_{yr}.pdf",
         mime="application/pdf",
+        key=f"dl_pdf_{_key}",
     )
 
 

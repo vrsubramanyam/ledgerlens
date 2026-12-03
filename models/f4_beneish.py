@@ -141,4 +141,31 @@ RIL_FY2025 = {
     "net_income_t": 69621, "net_income_t1": 66702, "cfo_t": 85000,
     "long_term_debt_t": 310000, "long_term_debt_t1": 290000,
     "current_liab_t": 220000, "current_liab_t1": 205000,
+    # Qualitative fields for F8 (Auditor NLP) and F9 (MD&A Tone) — sample data
+    "auditor_text": (
+        "We have audited the accompanying standalone financial statements of Reliance Industries Limited, "
+        "which comprise the Balance Sheet as at March 31, 2025, the Statement of Profit and Loss, "
+        "the Statement of Changes in Equity and the Statement of Cash Flows for the year then ended, "
+        "and notes to the financial statements including a summary of significant accounting policies. "
+        "In our opinion and to the best of our information and according to the explanations given to us, "
+        "the aforesaid standalone financial statements give the information required by the Companies Act, 2013 "
+        "in the manner so required and give a true and fair view in conformity with the Indian Accounting Standards "
+        "of the state of affairs of the Company as at March 31, 2025, and its profit, changes in equity and its "
+        "cash flows for the year ended on that date. We conducted our audit in accordance with the Standards on "
+        "Auditing specified under section 143(10) of the Companies Act, 2013. Our responsibilities under those "
+        "standards are further described in the Auditor Responsibilities section of our report. We are independent "
+        "of the Company in accordance with the Code of Ethics issued by the Institute of Chartered Accountants of India."
+    ),
+    "mda_text": (
+        "Reliance Industries delivered a resilient performance in FY2025 with consolidated revenue growing 2.5% "
+        "to ₹8,99,042 crore. The O2C segment demonstrated stable throughput amid challenging global refining margins. "
+        "Jio Platforms continued its strong trajectory with subscriber additions and ARPU improvement driven by tariff "
+        "revisions. Reliance Retail expanded its footprint with over 18,000 stores and recorded strong growth in "
+        "grocery and fashion segments. The Company remains confident in its long-term growth prospects supported by "
+        "continued investments in new energy, digital services, and retail. Net profit stood at ₹69,621 crore, "
+        "reflecting the strength of our diversified business model. Capital expenditure for the year was ₹1,51,000 crore, "
+        "primarily directed toward 5G network rollout, new energy projects, and retail expansion. The Board has "
+        "recommended a dividend of ₹10 per share. We remain optimistic about India's economic growth and our ability "
+        "to capture emerging opportunities across our businesses."
+    ),
 }
