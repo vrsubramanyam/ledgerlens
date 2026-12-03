@@ -33,10 +33,11 @@ DATA_SOURCES = ["Auto", "yFinance", "NSE Direct", "BSE Direct", "SEBI", "GPT-4o 
 # SOURCE 1: yFinance (Yahoo Finance) — free, no key, best coverage
 # ══════════════════════════════════════════════════════════════════════════════
 
-def fetch_yfinance(company: str, year: int, log=None) -> Optional[dict]:
+def fetch_yfinance(company: str, year: int, log=None, ticker_override: str = "") -> Optional[dict]:
     """
     Fetch real financials from Yahoo Finance using yfinance library.
     Tries NSE suffix (.NS) first, then BSE suffix (.BO), then bare ticker.
+    ticker_override: if supplied, try this ticker first (user-specified NSE/BSE symbol).
     Returns dict with _t, _t1, _t2 keys or None on failure.
     """
     try:
@@ -66,6 +67,13 @@ def fetch_yfinance(company: str, year: int, log=None) -> Optional[dict]:
         "HINDUNILVR": "HINDUNILVR.NS", "HUL": "HINDUNILVR.NS",
     }
     candidates = []
+    # User-supplied ticker takes priority
+    if ticker_override:
+        t_clean = ticker_override.strip().upper()
+        if not t_clean.endswith((".NS", ".BO")):
+            t_clean += ".NS"
+        candidates.append(t_clean)
+        if log: log(f"  [yFinance] Using user-specified ticker: {t_clean}")
     if slug in _known:
         candidates.append(_known[slug])
     candidates += [f"{slug}.NS", f"{slug}.BO", slug]
@@ -550,7 +558,7 @@ def _fill_and_validate(data: dict) -> dict:
 # ══════════════════════════════════════════════════════════════════════════════
 
 def run_data_extractor(company: str, year: int, status_callback=None,
-                       data_source: str = "Auto") -> dict:
+                       data_source: str = "Auto", ticker_override: str = "") -> dict:
     """
     Main DataExtractorAgent entry point.
 
@@ -578,7 +586,7 @@ def run_data_extractor(company: str, year: int, status_callback=None,
 
     if data_source in ("Auto", "yFinance"):
         log(f"🔍 [yFinance] Fetching real financials for {company}...")
-        financials = fetch_yfinance(company, year, log)
+        financials = fetch_yfinance(company, year, log, ticker_override=ticker_override)
         if financials:
             source_label = "Yahoo Finance (yfinance)"
             # Sanity-check revenue: yFinance sometimes returns scaled/wrong values for NSE tickers.

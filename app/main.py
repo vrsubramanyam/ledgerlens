@@ -1222,6 +1222,14 @@ def _tab_agent_mode():
 
     with st.form("agent_form"):
         st.info("💡 The agent will search **Screener.in**, **BSE India**, and **NSE India** for financial filings, then run all F4–F9 models automatically.")
+        ticker_col, _ = st.columns([2, 3])
+        with ticker_col:
+            agent_ticker = st.text_input(
+                "NSE/BSE Ticker (optional override)",
+                placeholder="e.g. INFY, INFY.NS, RELIANCE",
+                help="If yFinance auto-lookup fails, enter the exact NSE/BSE ticker here (e.g. INFY for Infosys). .NS suffix is added automatically.",
+                key="agent_ticker_override",
+            )
         submitted = st.form_submit_button("🚀 Run Agent Pipeline", type="primary", width="stretch")
 
     if submitted and company:
@@ -1414,6 +1422,7 @@ def _tab_agent_mode():
                     status_callback=update_status,
                     gate_callback=_stage1_gate_callback,
                     data_source=st.session_state.get("data_source", "Auto"),
+                    ticker_override=st.session_state.get("agent_ticker_override", ""),
                 )
             except Exception as e:
                 st.error(f"Pipeline error: {e}")
@@ -2455,43 +2464,282 @@ def _pdf_safe(text: str) -> str:
     return text.encode("latin-1", errors="replace").decode("latin-1")
 
 
+def _build_gauge_png(frs) -> bytes:
+    """Render FRS gauge chart to PNG bytes using Plotly + Kaleido."""
+    import plotly.graph_objects as go
+    fig = go.Figure(go.Indicator(
+        mode="gauge+number",
+        value=frs.frs,
+        domain={"x": [0, 1], "y": [0, 1]},
+        title={"text": "Fraud Risk Score", "font": {"size": 16}},
+        number={"font": {"size": 36}},
+        gauge={
+            "axis": {"range": [0, 100]},
+            "bar":  {"color": frs.band_color},
+            "steps": [
+                {"range": [0,  45], "color": "#D4EDDA"},
+                {"range": [45, 58], "color": "#FFF3CD"},
+                {"range": [58, 72], "color": "#FFE0B2"},
+                {"range": [72,100], "color": "#FFCDD2"},
+            ],
+            "threshold": {"line": {"color": "red", "width": 3},
+                          "thickness": 0.75, "value": 58},
+        }
+    ))
+    fig.update_layout(height=280, width=420, margin=dict(t=40, b=10, l=20, r=20),
+                      paper_bgcolor="white")
+    return fig.to_image(format="png", scale=2)
+
+
+def _build_bars_png(frs) -> bytes:
+    """Render feature score bar chart to PNG bytes using Plotly + Kaleido."""
+    import plotly.graph_objects as go
+    feat_names = {
+        "F4": "F4: Beneish M-Score", "F5": "F5: Temporal Anomaly",
+        "F6": "F6: Peer Benchmarking", "F7": "F7: Network Graph",
+        "F8": "F8: Auditor NLP", "F9": "F9: MD&A Tone",
+    }
+    scores = [frs.feature_scores.get(f, 50) for f in feat_names]
+    colors = ["#E74C3C" if s > 72 else "#E67E22" if s > 58 else "#F39C12" if s > 45 else "#2ECC71"
+              for s in scores]
+    fig = go.Figure(go.Bar(
+        x=list(feat_names.values()),
+        y=scores,
+        text=[f"{s:.1f}" for s in scores],
+        textposition="outside",
+        marker_color=colors,
+    ))
+    fig.add_hline(y=58, line_dash="dash", line_color="orange",
+                  annotation_text="High Risk threshold (58)", annotation_position="top right")
+    fig.update_layout(
+        height=320, width=720,
+        margin=dict(t=30, b=80, l=30, r=20),
+        paper_bgcolor="white",
+        plot_bgcolor="white",
+        yaxis=dict(range=[0, 110], gridcolor="#eeeeee", title="Score (0-100)"),
+        xaxis=dict(tickangle=-20),
+        showlegend=False,
+    )
+    return fig.to_image(format="png", scale=2)
+
+
 def _generate_pdf_report(data: dict) -> bytes:
     from fpdf import FPDF
-    frs  = data["frs"]
-    co   = data["company"]
-    yr   = data["year"]
+    import tempfile, os
+
+    frs     = data["frs"]
+    co      = data["company"]
+    yr      = data["year"]
+    results = data.get("results", {})
+
+    FEAT_META = {
+        "F4": {
+            "name": "F4: Beneish M-Score",
+            "desc": "Detects earnings manipulation using 8 financial ratios (DSRI, GMI, AQI, SGI, DEPI, SGAI, ACCRUALS, LVGI). Score > -2.22 flags possible manipulation.",
+            "weight": "25%",
+            "key": "f4",
+        },
+        "F5": {
+            "name": "F5: Temporal Anomaly Detection",
+            "desc": "Identifies unusual year-over-year patterns in revenue, receivables, margins and cash flows using statistical deviation analysis.",
+            "weight": "20%",
+            "key": "f5",
+        },
+        "F6": {
+            "name": "F6: Peer Benchmarking",
+            "desc": "Compares gross margin, asset turnover, receivables ratio, leverage and ROA against sector peers. Outliers signal potential manipulation.",
+            "weight": "15%",
+            "key": "f6",
+        },
+        "F7": {
+            "name": "F7: Related-Party Network Graph",
+            "desc": "Maps related-party transactions using NetworkX graph analysis. Flags circular flows (loan/guarantee cycles), PageRank concentration and RPT as % of revenue.",
+            "weight": "15%",
+            "key": "f7",
+        },
+        "F8": {
+            "name": "F8: Auditor Opinion NLP",
+            "desc": "Analyses auditor report language using FinBERT sentiment + keyword classification. Clean opinion = Low Risk (15); Qualified/Adverse = High Risk (65-90).",
+            "weight": "15%",
+            "key": "f8",
+        },
+        "F9": {
+            "name": "F9: MD&A Tone Analysis",
+            "desc": "Evaluates Management Discussion & Analysis tone for over-optimism, vague language, or risk-minimising phrasing using NLP keyword scoring.",
+            "weight": "10%",
+            "key": "f9",
+        },
+    }
+
+    BAND_COLORS = {
+        "Low":      (46, 204, 113),
+        "Medium":   (243, 156, 18),
+        "High":     (230, 126, 34),
+        "Critical": (231, 76, 60),
+    }
+
+    def section_header(pdf, title):
+        pdf.ln(3)
+        pdf.set_fill_color(240, 240, 240)
+        pdf.set_font("Helvetica", "B", 12)
+        pdf.cell(0, 9, f"  {title}", ln=True, fill=True)
+        pdf.ln(2)
+
+    def risk_band_label(score):
+        if score < 45:   return "Low Risk"
+        if score < 58:   return "Medium Risk"
+        if score < 72:   return "High Risk"
+        return "Critical Risk"
 
     pdf = FPDF()
+    pdf.set_margins(15, 15, 15)
     pdf.add_page()
-    pdf.set_font("Helvetica", "B", 20)
-    pdf.cell(0, 12, "LedgerLens - Fraud Risk Report", ln=True, align="C")
-    pdf.set_font("Helvetica", "", 12)
-    pdf.cell(0, 8, _pdf_safe(f"{co}  |  FY{yr}  |  {datetime.now():%d %b %Y}"), ln=True, align="C")
-    pdf.ln(6)
 
-    pdf.set_font("Helvetica", "B", 16)
-    pdf.set_text_color(*(int(frs.band_color.lstrip("#")[i:i+2], 16) for i in (0,2,4)))
-    pdf.cell(0, 12, _pdf_safe(f"Fraud Risk Score: {frs.frs:.1f}/100  -  {frs.band}"), ln=True, align="C")
+    # ── Header ────────────────────────────────────────────────────────────────
+    pdf.set_font("Helvetica", "B", 22)
+    pdf.set_text_color(30, 60, 114)
+    pdf.cell(0, 14, "LedgerLens", ln=False, align="L")
+    pdf.set_font("Helvetica", "", 11)
+    pdf.set_text_color(100, 100, 100)
+    pdf.cell(0, 14, "AI-Powered Financial Fraud Risk Report", ln=True, align="R")
+    pdf.set_draw_color(30, 60, 114)
+    pdf.set_line_width(0.8)
+    pdf.line(15, pdf.get_y(), 195, pdf.get_y())
+    pdf.ln(4)
+
+    pdf.set_font("Helvetica", "B", 14)
     pdf.set_text_color(0, 0, 0)
+    pdf.cell(0, 9, _pdf_safe(co), ln=True)
     pdf.set_font("Helvetica", "", 11)
-    pdf.multi_cell(0, 7, _pdf_safe(frs.band_description))
+    pdf.set_text_color(80, 80, 80)
+    pdf.cell(0, 7, _pdf_safe(f"Filing Year: FY{yr}   |   Generated: {datetime.now():%d %b %Y, %H:%M}"), ln=True)
+    pdf.ln(5)
+
+    # ── FRS Score Box ─────────────────────────────────────────────────────────
+    band_rgb = BAND_COLORS.get(frs.band, (150, 150, 150))
+    pdf.set_fill_color(*band_rgb)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 18)
+    pdf.cell(0, 14, _pdf_safe(f"Fraud Risk Score: {frs.frs:.1f} / 100   |   {frs.band_emoji} {frs.band} Risk"), ln=True, fill=True, align="C")
+    pdf.set_fill_color(245, 245, 245)
+    pdf.set_text_color(50, 50, 50)
+    pdf.set_font("Helvetica", "I", 10)
+    pdf.multi_cell(0, 7, _pdf_safe(f"  {frs.band_description}"), fill=True)
     pdf.ln(4)
 
-    pdf.set_font("Helvetica", "B", 13)
-    pdf.cell(0, 10, "Feature Scores", ln=True)
-    pdf.set_font("Helvetica", "", 11)
-    feat_names = {"F4": "Beneish M-Score", "F5": "Temporal Anomaly",
-                  "F6": "Peer Benchmarking", "F7": "Network Graph",
-                  "F8": "Auditor NLP", "F9": "MD&A Tone"}
-    for fid, fname in feat_names.items():
-        sc = frs.feature_scores.get(fid, 50)
-        pdf.cell(0, 7, f"  {fid} - {fname}: {sc:.1f}/100", ln=True)
+    # ── Embedded Charts ───────────────────────────────────────────────────────
+    try:
+        gauge_png = _build_gauge_png(frs)
+        bars_png  = _build_bars_png(frs)
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as gf:
+            gf.write(gauge_png); gauge_path = gf.name
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as bf:
+            bf.write(bars_png);  bars_path  = bf.name
 
-    pdf.ln(4)
-    pdf.set_font("Helvetica", "B", 13)
-    pdf.cell(0, 10, "AI Summary", ln=True)
+        # Gauge — centred, half width
+        pdf.image(gauge_path, x=55, w=100)
+        pdf.ln(2)
+        # Bar chart — full width
+        pdf.image(bars_path, x=15, w=180)
+        pdf.ln(4)
+
+        os.unlink(gauge_path)
+        os.unlink(bars_path)
+    except Exception as chart_err:
+        pdf.set_font("Helvetica", "I", 9)
+        pdf.set_text_color(150, 150, 150)
+        pdf.cell(0, 7, f"(Charts unavailable: {chart_err})", ln=True)
+        pdf.set_text_color(0, 0, 0)
+
+    # ── Feature Score Summary Table ───────────────────────────────────────────
+    section_header(pdf, "Feature Score Summary")
+    pdf.set_font("Helvetica", "B", 10)
+    pdf.set_fill_color(220, 230, 245)
+    pdf.set_text_color(0, 0, 0)
+    col_w = [65, 25, 25, 25, 45]
+    headers = ["Feature", "Score", "Weight", "Contrib.", "Risk Band"]
+    for i, h in enumerate(headers):
+        pdf.cell(col_w[i], 8, h, border=1, fill=True, align="C")
+    pdf.ln()
+
     pdf.set_font("Helvetica", "", 10)
+    for fid, meta in FEAT_META.items():
+        sc   = frs.feature_scores.get(fid, 50)
+        wt   = frs.weighted_contributions.get(fid, 0)
+        band = risk_band_label(sc)
+        br, bg, bb = BAND_COLORS.get(band.split()[0], (150,150,150))
+        fill = (sc > 58)
+        if fill:
+            pdf.set_fill_color(255, 235, 235)
+        else:
+            pdf.set_fill_color(255, 255, 255)
+        pdf.cell(col_w[0], 7, _pdf_safe(meta["name"]), border=1, fill=fill)
+        pdf.cell(col_w[1], 7, f"{sc:.1f}", border=1, align="C", fill=fill)
+        pdf.cell(col_w[2], 7, meta["weight"], border=1, align="C", fill=fill)
+        pdf.cell(col_w[3], 7, f"{wt:.2f}", border=1, align="C", fill=fill)
+        pdf.set_text_color(br, bg, bb)
+        pdf.cell(col_w[4], 7, band, border=1, align="C", fill=fill)
+        pdf.set_text_color(0, 0, 0)
+        pdf.ln()
+    pdf.ln(4)
+
+    # ── Per-Feature Detail ────────────────────────────────────────────────────
+    section_header(pdf, "Detailed Feature Analysis")
+
+    for fid, meta in FEAT_META.items():
+        r   = results.get(meta["key"])
+        sc  = frs.feature_scores.get(fid, 50)
+        band = risk_band_label(sc)
+        br, bg, bb = BAND_COLORS.get(band.split()[0], (150,150,150))
+
+        # Feature title line
+        pdf.set_font("Helvetica", "B", 11)
+        pdf.set_text_color(br, bg, bb)
+        pdf.cell(0, 8, _pdf_safe(f"{meta['name']}  —  {sc:.1f}/100  ({band})"), ln=True)
+        pdf.set_text_color(60, 60, 60)
+
+        # Description
+        pdf.set_font("Helvetica", "I", 9)
+        pdf.multi_cell(0, 6, _pdf_safe(meta["desc"]))
+
+        # Detail from model result
+        if r:
+            detail = getattr(r, "detail", "")
+            if detail:
+                pdf.set_font("Helvetica", "", 10)
+                pdf.set_text_color(0, 0, 0)
+                pdf.multi_cell(0, 6, _pdf_safe(f"Finding: {detail}"))
+
+            # Flags
+            flags = getattr(r, "flags", [])
+            if flags:
+                pdf.set_font("Helvetica", "B", 10)
+                pdf.set_text_color(200, 80, 0)
+                for flag in flags:
+                    pdf.multi_cell(0, 6, _pdf_safe(f"  {flag}"))
+                pdf.set_text_color(0, 0, 0)
+
+        pdf.set_draw_color(200, 200, 200)
+        pdf.set_line_width(0.3)
+        pdf.line(15, pdf.get_y(), 195, pdf.get_y())
+        pdf.ln(4)
+
+    # ── AI Summary ────────────────────────────────────────────────────────────
+    section_header(pdf, "AI Risk Assessment Summary")
+    pdf.set_font("Helvetica", "", 10)
+    pdf.set_text_color(0, 0, 0)
     pdf.multi_cell(0, 6, _pdf_safe(frs.summary))
+    pdf.ln(4)
+
+    # ── Disclaimer ────────────────────────────────────────────────────────────
+    pdf.set_font("Helvetica", "I", 8)
+    pdf.set_text_color(130, 130, 130)
+    pdf.multi_cell(0, 5,
+        "DISCLAIMER: This report is generated by LedgerLens AI models for academic and research purposes only. "
+        "It does not constitute financial, legal or investment advice. Scores are based on quantitative models "
+        "and NLP analysis — always consult a qualified auditor or forensic accountant before taking any action. "
+        "IIT Kanpur AIPL Group Project."
+    )
 
     return bytes(pdf.output())
 

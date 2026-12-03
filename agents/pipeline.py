@@ -42,6 +42,7 @@ def run_pipeline(
     status_callback: Optional[Callable] = None,
     gate_callback: Optional[Callable] = None,
     data_source: str = "Auto",
+    ticker_override: str = "",
 ) -> PipelineState:
     """
     Run the full LedgerLens agent pipeline.
@@ -69,7 +70,8 @@ def run_pipeline(
     try:
         from agents.data_extractor import run_data_extractor
         extraction = run_data_extractor(company, year, status_callback=log,
-                                        data_source=data_source)
+                                        data_source=data_source,
+                                        ticker_override=ticker_override)
         if extraction.get("error") or not extraction.get("financials"):
             state.extraction_error = extraction.get("error", "No data found")
             log(f"❌ Extraction failed: {state.extraction_error}")
