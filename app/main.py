@@ -604,6 +604,14 @@ def _render_new_analysis():
         if result_tab == 2 and "last_result" in st.session_state:
             _render_result(st.session_state["last_result"])
 
+    # ── Quick Start result: also render BELOW tabs so it's visible without clicking tab2 ──
+    # Streamlit cannot programmatically focus a tab, so after Quick Start auto-run we show
+    # the result here too, with a clear header, so user doesn't miss it.
+    if result_tab == 1 and "last_result" in st.session_state and not use_sample:
+        st.markdown("---")
+        st.markdown("### ⚡ Quick Start Results — Scroll down or click '✏️ Manual Input' tab above")
+        _render_result(st.session_state["last_result"])
+
 
 def _tab_pdf_upload(use_sample=False):
     st.markdown('<div class="section-header">Step 1 — Upload Filing</div>',
@@ -942,8 +950,9 @@ def _tab_manual_input(use_sample=False):
             "results": results, "frs": frs,
         }
         st.session_state["active_input_tab"] = 1
-        st.success("✅ Sample analysis complete! Scroll down to see results.")
-        st.rerun()
+        st.success("✅ Sample analysis complete! Results below ↓")
+        # No st.rerun() — render result immediately in-place so tab focus is preserved
+        _render_result(st.session_state["last_result"])
 
     # ── Company search with suggestions (OUTSIDE form for reactivity) ─────────
     mn_search_col, mn_year_col = st.columns([3, 1])
