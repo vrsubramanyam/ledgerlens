@@ -143,13 +143,91 @@ def compute(
         f: round(scores.get(f, 50) * w.get(f, 0), 2) for f in w
     }
 
-    top_driver = max(scores, key=lambda k: scores.get(k, 0))
+    # ── Rich summary ─────────────────────────────────────────────────────────
+    _FEAT_LABELS = {
+        "F4": "Beneish M-Score",
+        "F5": "Temporal Anomaly",
+        "F6": "Peer Benchmarking",
+        "F7": "Related-Party Network",
+        "F8": "Auditor NLP",
+        "F9": "MD&A Tone",
+    }
+    _BAND_RISK = {
+        "Low":      (0,  45),
+        "Medium":   (45, 65),
+        "High":     (65, 101),
+        "Critical": (65, 101),
+    }
+
+    sorted_scores = sorted(scores.items(), key=lambda x: x[1], reverse=True)
+    top_driver    = sorted_scores[0][0]
+    top_val       = sorted_scores[0][1]
+
+    high_feats    = [(f, v) for f, v in sorted_scores if v >= 65]
+    medium_feats  = [(f, v) for f, v in sorted_scores if 45 <= v < 65]
+    low_feats     = [(f, v) for f, v in sorted_scores if v < 45]
+
+    def _feat_str(items):
+        return ", ".join(f"{_FEAT_LABELS.get(f, f)} ({v:.0f})" for f, v in items)
+
+    # Paragraph 1 — headline
     escalation_note = f" [Escalated: {escalation_reason}]" if escalated else ""
-    summary = (
-        f"Fraud Risk Score: {frs:.1f}/100 — {band_name}. "
-        f"Primary driver: Feature {top_driver} ({scores.get(top_driver, 0):.1f}/100). "
-        f"{band_desc}{escalation_note}"
+    p1 = (
+        f"Fraud Risk Score: {frs:.1f}/100 — {band_name} Risk.{escalation_note} "
+        f"{band_desc}"
     )
+
+    # Paragraph 2 — driver analysis
+    p2_parts = []
+    if high_feats:
+        p2_parts.append(
+            f"High-risk signals detected in: {_feat_str(high_feats)}. "
+            f"These features individually indicate elevated manipulation probability."
+        )
+    if medium_feats:
+        p2_parts.append(
+            f"Moderate anomalies in: {_feat_str(medium_feats)}. "
+            f"These warrant closer review but are not conclusive standalone."
+        )
+    if low_feats:
+        p2_parts.append(
+            f"Low-risk or clean signals in: {_feat_str(low_feats)}."
+        )
+    p2 = " ".join(p2_parts)
+
+    # Paragraph 3 — primary driver spotlight
+    p3 = (
+        f"Primary driver: {_FEAT_LABELS.get(top_driver, top_driver)} "
+        f"({top_driver}) scored {top_val:.1f}/100, contributing "
+        f"{w.get(top_driver, 0)*100:.0f}% weight to the final score."
+    )
+
+    # Paragraph 4 — recommendation
+    if band_name in ("Critical",):
+        rec = (
+            "Immediate escalation to forensic audit is strongly recommended. "
+            "Do not rely solely on this model output — engage a qualified forensic accountant."
+        )
+    elif band_name == "High":
+        rec = (
+            "A detailed investigation is advised. Cross-verify flagged features with "
+            "primary financial statements, auditor reports, and related-party disclosures "
+            "before drawing conclusions."
+        )
+    elif band_name == "Medium":
+        rec = (
+            "Enhanced monitoring is recommended. Track year-over-year trends in flagged "
+            "features and consider a targeted review of related-party transactions and "
+            "revenue recognition policies."
+        )
+    else:
+        rec = (
+            "No significant fraud indicators detected at this time. Continue standard "
+            "periodic monitoring. Note that model outputs are probabilistic and should "
+            "be supplemented with qualitative judgment."
+        )
+
+    summary = f"{p1}\n\n{p2}\n\n{p3}\n\n{rec}"
 
     return FRSOutput(
         frs=frs, band=band_name, band_emoji=band_emoji,

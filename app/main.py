@@ -437,7 +437,159 @@ _NSE_COMPANIES = [
     ("Info Edge",                 "NAUKRI.NS"),
     ("Indiamart Intermesh",       "INDIAMART.NS"),
     ("Nazara Technologies",       "NAZARA.NS"),
+    # Banks & NBFCs
+    ("Yes Bank",                  "YESBANK.NS"),
+    ("Bank of Baroda",            "BANKBARODA.NS"),
+    ("Punjab National Bank",      "PNB.NS"),
+    ("Canara Bank",               "CANBK.NS"),
+    ("Union Bank of India",       "UNIONBANK.NS"),
+    ("Bank of India",             "BANKINDIA.NS"),
+    ("Indian Bank",               "INDIANB.NS"),
+    ("Federal Bank",              "FEDERALBNK.NS"),
+    ("IDFC First Bank",           "IDFCFIRSTB.NS"),
+    ("Bandhan Bank",              "BANDHANBNK.NS"),
+    ("AU Small Finance Bank",     "AUBANK.NS"),
+    ("RBL Bank",                  "RBLBANK.NS"),
+    ("City Union Bank",           "CUB.NS"),
+    ("Karur Vysya Bank",          "KVB.NS"),
+    ("South Indian Bank",         "SOUTHBANK.NS"),
+    ("DCB Bank",                  "DCBBANK.NS"),
+    ("LIC Housing Finance",       "LICHSGFIN.NS"),
+    ("HDFC",                      "HDFC.NS"),
+    ("Bajaj Finserv",             "BAJAJFINSV.NS"),
+    ("Mahindra Finance",          "M&MFIN.NS"),
+    ("L&T Finance",               "LTF.NS"),
+    ("Piramal Enterprises",       "PEL.NS"),
+    ("Manappuram Finance",        "MANAPPURAM.NS"),
+    # Pharma & Healthcare
+    ("Max Healthcare",            "MAXHEALTH.NS"),
+    ("Fortis Healthcare",         "FORTIS.NS"),
+    ("Narayana Hrudayalaya",      "NH.NS"),
+    ("Krishna Institute",         "KIMS.NS"),
+    ("Glenmark Pharma",           "GLENMARK.NS"),
+    ("Natco Pharma",              "NATCOPHARM.NS"),
+    ("Ajanta Pharma",             "AJANTPHARM.NS"),
+    ("Granules India",            "GRANULES.NS"),
+    ("Suven Pharmaceuticals",     "SUVENPHAR.NS"),
+    # Auto & Auto Ancillary
+    ("Bosch India",               "BOSCHLTD.NS"),
+    ("Motherson Sumi",            "MOTHERSON.NS"),
+    ("Minda Industries",          "MINDAIND.NS"),
+    ("Bharat Forge",              "BHARATFORG.NS"),
+    ("Exide Industries",          "EXIDEIND.NS"),
+    ("Amara Raja Energy",         "AMARAJABAT.NS"),
+    ("Balkrishna Industries",     "BALKRISIND.NS"),
+    ("TVS Motor",                 "TVSMOTOR.NS"),
+    ("Bajaj Electricals",         "BAJAJELEC.NS"),
+    # Infra & Real Estate
+    ("DLF",                       "DLF.NS"),
+    ("Godrej Properties",         "GODREJPROP.NS"),
+    ("Oberoi Realty",             "OBEROIRLTY.NS"),
+    ("Prestige Estates",          "PRESTIGE.NS"),
+    ("Brigade Enterprises",       "BRIGADE.NS"),
+    ("Phoenix Mills",             "PHOENIXLTD.NS"),
+    ("Ircon International",       "IRCON.NS"),
+    ("KEC International",         "KEC.NS"),
+    ("Kalpataru Projects",        "KPIL.NS"),
+    # Energy & Utilities
+    ("Torrent Power",             "TORNTPOWER.NS"),
+    ("JSW Energy",                "JSWENERGY.NS"),
+    ("CESC",                      "CESC.NS"),
+    ("Gujarat Gas",               "GUJGASLTD.NS"),
+    ("Petronet LNG",              "PETRONET.NS"),
+    ("GAIL",                      "GAIL.NS"),
+    ("HPCL",                      "HINDPETRO.NS"),
+    # Consumer & Retail
+    ("Avenue Supermarts",         "DMART.NS"),
+    ("Trent",                     "TRENT.NS"),
+    ("Aditya Birla Fashion",      "ABFRL.NS"),
+    ("Relaxo Footwear",           "RELAXO.NS"),
+    ("V-Mart Retail",             "VMART.NS"),
+    ("Westlife Foodworld",        "WESTLIFE.NS"),
+    ("Jubilant Foodworks",        "JUBLFOOD.NS"),
+    ("Devyani International",     "DEVYANI.NS"),
+    # Chemicals & Materials
+    ("UPL",                       "UPL.NS"),
+    ("PI Industries",             "PIIND.NS"),
+    ("SRF",                       "SRF.NS"),
+    ("Deepak Nitrite",            "DEEPAKNTR.NS"),
+    ("Navin Fluorine",            "NAVINFLUOR.NS"),
+    ("Aarti Industries",          "AARTIIND.NS"),
+    ("Vinati Organics",           "VINATIORGA.NS"),
+    ("Alkyl Amines",              "ALKYLAMINE.NS"),
+    # Media & Telecom
+    ("Zee Entertainment",         "ZEEL.NS"),
+    ("Sun TV Network",            "SUNTV.NS"),
+    ("PVR Inox",                  "PVRINOX.NS"),
+    ("Dish TV",                   "DISHTV.NS"),
+    ("Vodafone Idea",             "IDEA.NS"),
+    # Logistics & Trading
+    ("Container Corp",            "CONCOR.NS"),
+    ("Blue Dart Express",         "BLUEDART.NS"),
+    ("Mahindra Logistics",        "MAHLOG.NS"),
+    ("TCI Express",               "TCIEXP.NS"),
+    ("JSW Infrastructure",        "JSWINFRA.NS"),
+    # Misc large-caps often analysed
+    ("Adani Power",               "ADANIPOWER.NS"),
+    ("Adani Wilmar",              "AWL.NS"),
+    ("Adani Transmission",        "ADANITRANS.NS"),
+    ("Tata Communications",       "TATACOMM.NS"),
+    ("Mphasis",                   "MPHASIS.NS"),
+    ("Hexaware Technologies",     "HEXAWARE.NS"),
+    ("Zensar Technologies",       "ZENSARTECH.NS"),
+    ("KPIT Technologies",         "KPITTECH.NS"),
+    ("Birlasoft",                 "BSOFT.NS"),
+    ("Mastech Digital",           "MASTECH.NS"),
 ]
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _ai_resolve_ticker(query: str) -> tuple:
+    """
+    Ask GPT-4o to resolve a company name or partial ticker to
+    (company_name, NSE_ticker). Returns ("", "") on failure.
+    Cached for 1 hour to avoid repeated API calls.
+    """
+    try:
+        import openai, os
+        api_key = os.getenv("OPENAI_API_KEY", "")
+        if not api_key:
+            return ("", "")
+        client = openai.OpenAI(api_key=api_key)
+        resp = client.chat.completions.create(
+            model="gpt-4o",
+            messages=[{
+                "role": "system",
+                "content": (
+                    "You are a financial data expert for Indian stock markets. "
+                    "Given a company name or partial ticker, return the official NSE ticker symbol "
+                    "and full company name. Reply in EXACTLY this format and nothing else:\n"
+                    "NAME: <Full Company Name>\nTICKER: <SYMBOL.NS>\n"
+                    "If you cannot identify it, reply: NAME: UNKNOWN\nTICKER: UNKNOWN"
+                )
+            }, {
+                "role": "user",
+                "content": f"Company or ticker: {query}"
+            }],
+            max_tokens=60,
+            temperature=0,
+        )
+        text = resp.choices[0].message.content.strip()
+        name, ticker = "", ""
+        for line in text.splitlines():
+            if line.startswith("NAME:"):
+                name = line.replace("NAME:", "").strip()
+            elif line.startswith("TICKER:"):
+                ticker = line.replace("TICKER:", "").strip()
+        if name == "UNKNOWN" or ticker == "UNKNOWN":
+            return ("", "")
+        # Ensure .NS suffix
+        if ticker and not ticker.endswith(".NS"):
+            ticker = ticker + ".NS"
+        return (name, ticker)
+    except Exception:
+        return ("", "")
+
 
 # ── Sidebar ───────────────────────────────────────────────────────────────────
 # (_NAV_ITEMS defined above, before CSS block)
@@ -1264,9 +1416,18 @@ def _tab_agent_mode():
                 company = selected_name
                 st.success(f"✅ Selected: **{selected_name}**")
         else:
-            # No match — use raw input as the company name
+            # No match in list — ask AI to resolve
             company = agent_search
-            st.caption("ℹ️ No suggestions — using your input directly.")
+            with st.spinner("🤖 AI looking up company..."):
+                ai_name, ai_ticker = _ai_resolve_ticker(agent_search)
+            if ai_name and ai_ticker:
+                st.success(f"🤖 AI resolved: **{ai_name}** → `{ai_ticker}`")
+                company = ai_name
+                # Auto-set ticker override if not already set
+                if not st.session_state.get("agent_ticker_resolved"):
+                    st.session_state["agent_ticker_resolved"] = ai_ticker
+            else:
+                st.caption("ℹ️ No suggestions — using your input directly.")
     elif agent_search:
         company = agent_search
 
@@ -1298,12 +1459,23 @@ def _tab_agent_mode():
                 agent_ticker_override = selected_tick
                 st.success(f"✅ Ticker override set: **{selected_tick}**")
         else:
-            # No match in list — use raw input as ticker directly
-            raw = agent_ticker_search.strip().upper()
-            st.session_state["agent_ticker_resolved"] = raw
-            agent_ticker_override = raw
+            # No match in list — ask AI to resolve ticker
             with ticker_result_col:
-                st.caption(f"ℹ️ No suggestions — will use `{raw}` directly as ticker.")
+                with st.spinner("🤖 AI resolving ticker..."):
+                    ai_name, ai_ticker = _ai_resolve_ticker(agent_ticker_search)
+            if ai_name and ai_ticker:
+                st.session_state["agent_ticker_resolved"] = ai_ticker
+                agent_ticker_override = ai_ticker
+                with ticker_result_col:
+                    st.success(f"🤖 AI resolved: **{ai_name}** → `{ai_ticker}`")
+            else:
+                raw = agent_ticker_search.strip().upper()
+                if not raw.endswith(".NS"):
+                    raw = raw + ".NS"
+                st.session_state["agent_ticker_resolved"] = raw
+                agent_ticker_override = raw
+                with ticker_result_col:
+                    st.caption(f"ℹ️ Not found — will try `{raw}` directly.")
 
     with st.form("agent_form"):
         st.info("💡 The agent will search **Screener.in**, **BSE India**, and **NSE India** for financial filings, then run all F4–F9 models automatically.")
@@ -1526,9 +1698,18 @@ def _tab_agent_mode():
         if _hitl_gate_triggered.get("gate"):
             gate = _hitl_gate_triggered["gate"]
             update_status(f"⏸️ Pipeline paused at Gate {gate['id']}: {gate['name']} — awaiting analyst approval")
+            # Save run to DB NOW (status=pending) so it appears in Review Queue
+            # regardless of whether analyst approves or rejects
+            _hitl_run_id = str(uuid.uuid4())
+            _db_create_run(_hitl_run_id, company, int(year), "annual", "agent_pipeline_hitl")
+            if state.frs_result:
+                _db_save_scores(_hitl_run_id, state.feature_results, state.frs_result,
+                                f"[HITL gate {gate['id']} fired — awaiting analyst review]")
+                _db_set_pending(_hitl_run_id)  # _db_save_scores sets complete; reset to pending for queue
             st.session_state["hitl_pending_gate"] = {
                 "company": company, "year": year,
                 "gate": gate, "state_s1": state,
+                "run_id": _hitl_run_id,
             }
             st.session_state.pop("hitl_rejected", None)
             st.session_state.pop("_agent_running", None)
@@ -1599,6 +1780,9 @@ def _tab_agent_mode():
         _db_create_run(run_id, company, int(year), "annual", "agent_pipeline")
         _db_save_scores(run_id, state.feature_results, state.frs_result,
                         state.explanation.get("narrative", "") if state.explanation else "")
+        # Keep status as "pending" so run appears in Review Queue for analyst sign-off.
+        # _db_save_scores sets it to "complete"; reset it back to pending here.
+        _db_set_pending(run_id)
 
         # Clear QA chat history from previous company before storing new result
         old_result = st.session_state.get("last_result")
@@ -1635,10 +1819,14 @@ def _tab_agent_mode():
                 st.write(gate["description"])
 
         # Save to DB and render dashboard
-        run_id = str(uuid.uuid4())
-        _db_create_run(run_id, company, int(year), "annual", "agent_pipeline_hitl")
+        # Reuse the run_id created when the HITL gate fired (if available)
+        run_id = st.session_state.get("hitl_pending_gate", {}).get("run_id") or str(uuid.uuid4())
+        if not st.session_state.get("hitl_pending_gate", {}).get("run_id"):
+            _db_create_run(run_id, company, int(year), "annual", "agent_pipeline_hitl")
         _db_save_scores(run_id, state.feature_results, state.frs_result,
                         state.explanation.get("narrative", "") if state.explanation else "")
+        # Keep as pending — analyst must approve from Review Queue
+        _db_set_pending(run_id)
         old_result = st.session_state.get("last_result")
         if old_result and old_result.get("run_id"):
             st.session_state.pop(f"qa_history_{old_result['run_id']}", None)
@@ -1896,21 +2084,120 @@ def _render_result(data, key_suffix=""):
 
 def _render_review_queue():
     st.title("📋 Review Queue")
-    st.caption("Runs awaiting analyst review before scoring.")
+
+    # ── If a run is open for review, show it inline ───────────────────────────
+    active_id = st.session_state.get("review_run_id")
+    if active_id:
+        db = SessionLocal()
+        run = db.query(AnalysisRun).filter(AnalysisRun.run_id == active_id).first()
+        frs_row = db.query(FRSResult).filter(FRSResult.run_id == active_id).first()
+        feat_rows = db.query(FeatureScore).filter(FeatureScore.run_id == active_id).all()
+        db.close()
+
+        if run:
+            st.markdown(f"### 🔍 Reviewing: {run.company_name} FY{run.filing_year}")
+            col1, col2, col3 = st.columns(3)
+            col1.metric("FRS", f"{frs_row.frs:.1f}" if frs_row else "—")
+            col2.metric("Band", frs_row.band if frs_row else "—")
+            col3.metric("Source", run.source_file or "—")
+
+            if feat_rows:
+                st.markdown("**Feature Scores**")
+                feat_data = {f.feature_id: float(f.normalised or 0) for f in feat_rows}
+                st.bar_chart(feat_data)
+            elif not frs_row:
+                st.warning("⚠️ No scoring data saved for this run — PDF was extracted but scoring was not completed.")
+                st.caption("This happens when a session ends before clicking 'Approve & Run Scoring' in the PDF upload tab.")
+                if st.button("🔄 Go to PDF Upload tab to re-score", key="rq_rescore"):
+                    st.session_state.pop("review_run_id", None)
+                    st.session_state["page"] = "New Analysis"
+                    st.query_params["page"] = "New Analysis"
+                    st.rerun()
+
+            if frs_row and frs_row.summary:
+                st.markdown("**AI Summary**")
+                for para in frs_row.summary.split("\n\n"):
+                    if para.strip():
+                        st.info(para.strip())
+
+            # Detect if this run is a HITL-paused run still awaiting pipeline resumption
+            _is_hitl_paused = (
+                run.source_file == "agent_pipeline_hitl"
+                and frs_row
+                and frs_row.summary
+                and "[HITL gate" in (frs_row.summary or "")
+            )
+
+            col_approve, col_reject, col_back = st.columns([1, 1, 2])
+            if _is_hitl_paused:
+                st.warning(
+                    f"⚠️ **Pipeline paused at a HITL gate** — this run is not yet complete. "
+                    f"To resume, go to **New Analysis → AI Agent tab**, re-run {run.company_name} FY{run.filing_year}, "
+                    f"and click **'✅ Approve — Continue to Report'** when the gate fires."
+                )
+                col_approve.button("✅ Approve & Mark Complete", key="rq_approve", disabled=True)
+            elif col_approve.button("✅ Approve & Mark Complete", key="rq_approve"):
+                db2 = SessionLocal()
+                r = db2.query(AnalysisRun).filter(AnalysisRun.run_id == active_id).first()
+                if r:
+                    r.status = "reviewed"
+                    db2.commit()
+                db2.close()
+                st.session_state.pop("review_run_id", None)
+                st.session_state["rq_message"] = ("success", f"✅ {run.company_name} FY{run.filing_year} approved.")
+                st.rerun()
+            if col_reject.button("❌ Reject", key="rq_reject"):
+                db2 = SessionLocal()
+                r = db2.query(AnalysisRun).filter(AnalysisRun.run_id == active_id).first()
+                if r:
+                    r.status = "rejected"
+                    db2.commit()
+                db2.close()
+                st.session_state.pop("review_run_id", None)
+                st.session_state["rq_message"] = ("warning", f"❌ {run.company_name} FY{run.filing_year} rejected.")
+                st.rerun()
+            if col_back.button("← Back to Queue", key="rq_back"):
+                st.session_state.pop("review_run_id", None)
+                st.rerun()
+            return
+        else:
+            # run_id not found in DB — clear and show error
+            st.session_state.pop("review_run_id", None)
+            st.error(f"Run `{active_id[:8]}…` not found in database.")
+
+    # ── Queue list ────────────────────────────────────────────────────────────
+    # Show flash message from approve/reject action
+    msg = st.session_state.pop("rq_message", None)
+    if msg:
+        if msg[0] == "success":
+            st.success(msg[1])
+        else:
+            st.warning(msg[1])
+
+    st.caption("Runs awaiting analyst review.")
     db = SessionLocal()
-    runs = db.query(AnalysisRun).filter(
-        AnalysisRun.status == "pending").order_by(
-        AnalysisRun.created_at.desc()).all()
+    all_runs = db.query(AnalysisRun).order_by(AnalysisRun.created_at.desc()).all()
     db.close()
-    if not runs:
+
+    pending_runs  = [r for r in all_runs if r.status == "pending"]
+    reviewed_runs = [r for r in all_runs if r.status in ("reviewed", "rejected", "complete")]
+
+    if not pending_runs:
         st.info("No pending reviews.")
-        return
-    for run in runs:
-        with st.expander(f"{run.company_name} FY{run.filing_year} — {run.created_at:%d %b %Y}"):
-            st.write(f"Run ID: `{run.run_id}`")
-            st.write(f"Source: {run.source_file}")
-            if st.button(f"Open Review", key=f"rev_{run.run_id}"):
-                st.session_state["review_run_id"] = run.run_id
+    else:
+        for run in pending_runs:
+            with st.expander(f"🟡 {run.company_name} FY{run.filing_year} — {run.created_at:%d %b %Y}"):
+                st.write(f"Run ID: `{run.run_id}`")
+                st.write(f"Source: {run.source_file or '—'}")
+                if st.button("Open Review", key=f"rev_{run.run_id}"):
+                    st.session_state["review_run_id"] = run.run_id
+                    st.rerun()
+
+    if reviewed_runs:
+        with st.expander(f"📁 Reviewed / Completed ({len(reviewed_runs)})", expanded=False):
+            for run in reviewed_runs:
+                icon = "✅" if run.status in ("reviewed", "complete") else "❌"
+                st.write(f"{icon} **{run.company_name}** FY{run.filing_year} — {run.status} — {run.created_at:%d %b %Y}")
 
 
 def _render_history():
@@ -2972,6 +3259,15 @@ def _db_create_run(run_id, company, year, ftype, source):
     run = AnalysisRun(run_id=run_id, company_name=company, filing_year=year,
                       filing_type=ftype, source_file=source, status="pending")
     db.add(run); db.commit(); db.close()
+
+def _db_set_pending(run_id):
+    """Reset run status to pending so it shows up in the Review Queue."""
+    db = SessionLocal()
+    run = db.query(AnalysisRun).filter(AnalysisRun.run_id == run_id).first()
+    if run:
+        run.status = "pending"
+        db.commit()
+    db.close()
 
 def _db_save_scores(run_id, results, frs, notes):
     db = SessionLocal()
