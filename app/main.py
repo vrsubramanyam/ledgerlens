@@ -540,11 +540,15 @@ def _render_home():
         if st.button("▶ Run Sample Analysis (RIL FY2025)", use_container_width=True, type="primary"):
             st.session_state["run_sample"] = True
             st.session_state["page"] = "New Analysis"
+            st.session_state["active_input_tab"] = 1   # go to Manual Input tab (pre-filled with RIL data)
+            st.session_state["auto_run_sample"] = True  # auto-trigger the analysis run
+            st.query_params["page"] = "New Analysis"
             st.rerun()
         st.markdown("<br>", unsafe_allow_html=True)
         st.markdown("### Start New Analysis")
         if st.button("📤 Upload PDF / Agent Mode", use_container_width=True):
             st.session_state["page"] = "New Analysis"
+            st.query_params["page"] = "New Analysis"
             st.rerun()
 
 
@@ -559,16 +563,34 @@ def _render_new_analysis():
     </div>
     """, unsafe_allow_html=True)
 
-    # Pre-fill sample if requested
-    use_sample = st.session_state.pop("run_sample", False)
+    # Pre-fill sample if requested — use peek so both tabs can read it;
+    # cleared by auto_run logic or after result is stored
+    use_sample = st.session_state.get("run_sample", False)
+    # If result already stored from auto-run, clear the sample flags
+    if use_sample and "last_result" in st.session_state and not st.session_state.get("auto_run_sample"):
+        st.session_state.pop("run_sample", None)
+        use_sample = False
 
     # Which tab produced the last result — keep result rendered inside that tab
     result_tab = st.session_state.get("active_input_tab", 0)
 
-    tab1, tab2, tab3 = st.tabs(["📄 PDF Upload (AI Extract)", "✏️ Manual Input", "🤖 Agent Mode"])
+    # Show Quick Start banner — pulse the Manual Input tab label
+    if use_sample:
+        st.markdown("""
+        <div style='background:#1d4ed8;color:white;padding:12px 18px;border-radius:8px;
+                    font-size:1rem;font-weight:600;margin-bottom:12px'>
+            ⚡ Quick Start activated — click the
+            <span style='background:#facc15;color:#1e3a8a;padding:2px 8px;border-radius:4px;margin:0 4px'>
+                ✏️ Manual Input
+            </span>
+            tab below — RIL FY2025 data is pre-filled and will run automatically!
+        </div>
+        """, unsafe_allow_html=True)
+
+    tab1, tab2, tab3 = st.tabs(["📄 PDF Upload (AI Extract)", "✏️ Manual Input ⚡" if use_sample else "✏️ Manual Input", "🤖 Agent Mode"])
 
     with tab1:
-        _tab_pdf_upload(use_sample)
+        _tab_pdf_upload(False)   # never pre-fill PDF tab with sample
         if result_tab == 0 and "last_result" in st.session_state:
             _render_result(st.session_state["last_result"])
 
@@ -825,6 +847,103 @@ def _tab_manual_input(use_sample=False):
     from models.f4_beneish import RIL_FY2025
     saved = st.session_state.get("manual_form_values", {})
     defaults = RIL_FY2025 if use_sample else saved
+
+    # ── Auto-run for Quick Start sample ──────────────────────────────────────
+    auto_run = st.session_state.get("auto_run_sample", False)
+    if auto_run and use_sample:
+        # Store RIL defaults in manual_form_values so form stays pre-filled after rerun
+        # Store only numeric fields for the manual input form (string fields like auditor_text are not form inputs)
+        st.session_state["manual_form_values"] = {k: v for k, v in RIL_FY2025.items() if isinstance(v, (int, float))}
+        # Clear flags before running so rerun doesn't loop
+        st.session_state.pop("auto_run_sample", None)
+        st.session_state.pop("run_sample", None)
+        st.info("⚡ **Quick Start** — running RIL FY2025 sample analysis automatically…")
+        # Separate numeric fields from text fields (auditor_text, mda_text are strings)
+        _ril_num = {k: float(v) for k, v in RIL_FY2025.items() if isinstance(v, (int, float))}
+        _ril_text = {k: v for k, v in RIL_FY2025.items() if isinstance(v, str)}
+        fin = {"financials": _ril_num}
+        with st.status("⚙️ Running 6 AI models on RIL FY2025 sample data…", expanded=True) as _qs_status:
+            st.write("📊 F4 — Beneish M-Score (earnings manipulation detection)…")
+            from models import f4_beneish, f5_anomaly, f6_peer, f7_network, f8_auditor_nlp, f9_mda_tone
+            f = fin["financials"]
+            results = {}
+            try:
+                results["f4"] = f4_beneish.compute(f)
+                st.write(f"✅ F4 Beneish M-Score — score: {results['f4'].normalised:.1f}")
+            except Exception as e:
+                results["f4"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
+                st.write(f"⚠️ F4 failed: {e}")
+
+            st.write("📈 F5 — Temporal Anomaly Detection (time-series analysis)…")
+            try:
+                fin_series = _build_fin_series_from_pdf(f, "", prebuilt_series=None)
+                if len(fin_series) >= 3:
+                    results["f5"] = f5_anomaly.compute(fin_series)
+                else:
+                    rev_g = (f.get("revenue_t",1)-f.get("revenue_t1",1))/max(f.get("revenue_t1",1),1)
+                    recv_g = (f.get("receivables_t",0)-f.get("receivables_t1",0))/max(f.get("receivables_t1",1),1)
+                    score = min(max((recv_g-rev_g)*100+30,10),70)
+                    results["f5"] = type("R",(),{"normalised":score,"detail":f"2-year data only.","flags":[],"is_anomaly":False})()
+                st.write(f"✅ F5 Temporal Anomaly — score: {results['f5'].normalised:.1f}")
+            except Exception as e:
+                results["f5"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
+                st.write(f"⚠️ F5 failed: {e}")
+
+            st.write("🏭 F6 — Peer Benchmarking (industry comparison)…")
+            try:
+                from models.f6_peer import SAMPLE_PEERS, RIL_COMPANY
+                co_ratios = {
+                    "gross_margin": (f.get("revenue_t",1)-f.get("cogs_t",0))/max(f.get("revenue_t",1),1),
+                    "asset_turnover": f.get("revenue_t",1)/max(f.get("total_assets_t",1),1),
+                    "receivables_ratio": f.get("receivables_t",0)/max(f.get("revenue_t",1),1),
+                    "leverage": (f.get("long_term_debt_t",0)+f.get("current_liab_t",0))/max(f.get("total_assets_t",1),1),
+                    "roa": f.get("net_income_t",0)/max(f.get("total_assets_t",1),1),
+                }
+                results["f6"] = f6_peer.compute(co_ratios, SAMPLE_PEERS)
+                st.write(f"✅ F6 Peer Benchmarking — score: {results['f6'].normalised:.1f}")
+            except Exception as e:
+                results["f6"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
+                st.write(f"⚠️ F6 failed: {e}")
+
+            st.write("🕸️ F7 — Related-Party Network Graph analysis…")
+            try:
+                results["f7"] = f7_network.compute(f)
+                st.write(f"✅ F7 Network Graph — score: {results['f7'].normalised:.1f}")
+            except Exception as e:
+                results["f7"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
+                st.write(f"⚠️ F7 failed: {e}")
+
+            st.write("📝 F8 — Auditor Opinion NLP (FinBERT sentiment)…")
+            try:
+                results["f8"] = f8_auditor_nlp.compute(_ril_text.get("auditor_text", ""))
+                st.write(f"✅ F8 Auditor NLP — score: {results['f8'].normalised:.1f}")
+            except Exception as e:
+                results["f8"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
+                st.write(f"⚠️ F8 failed: {e}")
+
+            st.write("💬 F9 — MD&A Tone Analysis (GPT-4o)…")
+            try:
+                results["f9"] = f9_mda_tone.compute(_ril_text.get("mda_text", ""))
+                st.write(f"✅ F9 MD&A Tone — score: {results['f9'].normalised:.1f}")
+            except Exception as e:
+                results["f9"] = type("R", (), {"normalised": 50, "detail": str(e), "flags": []})()
+                st.write(f"⚠️ F9 failed: {e}")
+
+            st.write("🎯 Computing Fraud Risk Score (FRS)…")
+            frs = _run_frs(results)
+            st.write(f"✅ FRS computed: {frs.score:.1f}/100 — {frs.band}")
+
+            run_id = str(uuid.uuid4())
+            _db_create_run(run_id, "Reliance Industries Ltd", 2025, "annual", "manual_input")
+            _db_save_scores(run_id, results, frs, "")
+            _qs_status.update(label=f"✅ Sample analysis complete! FRS: {frs.score:.1f}/100 — {frs.band}", state="complete", expanded=False)
+        st.session_state["last_result"] = {
+            "run_id": run_id, "company": "Reliance Industries Ltd", "year": 2025,
+            "results": results, "frs": frs,
+        }
+        st.session_state["active_input_tab"] = 1
+        st.success("✅ Sample analysis complete! Scroll down to see results.")
+        st.rerun()
 
     # ── Company search with suggestions (OUTSIDE form for reactivity) ─────────
     mn_search_col, mn_year_col = st.columns([3, 1])
