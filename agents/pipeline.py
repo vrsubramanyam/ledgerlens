@@ -5,7 +5,7 @@ State flows: Extract → Score → Explain → Review → Report
 import sys, os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from typing import TypedDict, Optional, Callable, Any
+from typing import TypedDict, Optional, Callable, Any, TYPE_CHECKING
 from dataclasses import dataclass, field
 
 LANGGRAPH_AVAILABLE = False  # Using sequential pipeline (avoids version conflicts)
@@ -43,6 +43,7 @@ def run_pipeline(
     gate_callback: Optional[Callable] = None,
     data_source: str = "Auto",
     ticker_override: str = "",
+    escalation_config=None,   # models.frs_engine.EscalationConfig or None
 ) -> PipelineState:
     """
     Run the full LedgerLens agent pipeline.
@@ -127,7 +128,7 @@ def run_pipeline(
                 score_dict[fid] = float(res)
             else:
                 score_dict[fid] = 50.0
-        state.frs_result = _compute(score_dict)
+        state.frs_result = _compute(score_dict, escalation=escalation_config)
         log(f"✅ **FraudScorerAgent** complete — FRS: {state.frs_result.frs:.1f} ({state.frs_result.band})")
     except Exception as e:
         state.errors.append(f"FraudScorer: {e}")

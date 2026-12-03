@@ -1495,6 +1495,15 @@ def _tab_agent_mode():
                     _hitl_gate_triggered["gate"] = gate
                     return False   # returning False stops the pipeline here
 
+                from models.frs_engine import EscalationConfig
+                _esc = EscalationConfig(
+                    rule_a_enabled=st.session_state.get("esc_rule_a_enabled", False),
+                    rule_a_boundary=float(st.session_state.get("esc_rule_a_boundary", 55.0)),
+                    rule_b_enabled=st.session_state.get("esc_rule_b_enabled", True),
+                    rule_b_frs_min=float(st.session_state.get("esc_rule_b_frs_min", 50.0)),
+                    rule_b_count=int(st.session_state.get("esc_rule_b_count", 2)),
+                    rule_b_high_threshold=float(st.session_state.get("esc_rule_b_high_threshold", 65.0)),
+                )
                 state = run_pipeline(
                     company=company,
                     year=int(year),
@@ -1502,6 +1511,7 @@ def _tab_agent_mode():
                     gate_callback=_stage1_gate_callback,
                     data_source=st.session_state.get("data_source", "Auto"),
                     ticker_override=st.session_state.get("agent_ticker_resolved", ""),
+                    escalation_config=_esc,
                 )
             except Exception as e:
                 st.error(f"Pipeline error: {e}")
@@ -1951,6 +1961,70 @@ def _render_settings():
     from models.frs_engine import DEFAULT_WEIGHTS
     for fid, w in DEFAULT_WEIGHTS.items():
         st.slider(f"{fid} weight", 0.0, 0.5, value=w, step=0.05, key=f"w_{fid}")
+
+    st.divider()
+    st.markdown("### 🔺 FRS Band Escalation Rules")
+    st.caption(
+        "Rules that can escalate a Medium/Low band to High Risk when specific conditions are met. "
+        "Either rule firing independently triggers escalation."
+    )
+
+    with st.expander("Rule A — FRS Boundary Override", expanded=True):
+        st.caption(
+            "If FRS >= threshold, treat as **High Risk** regardless of weighted average. "
+            "Useful when you want a hard floor for escalation."
+        )
+        rule_a_enabled = st.toggle(
+            "Enable Rule A", value=st.session_state.get("esc_rule_a_enabled", False),
+            key="esc_rule_a_enabled"
+        )
+        rule_a_boundary = st.slider(
+            "FRS boundary (escalate Medium → High if FRS >=)",
+            min_value=40.0, max_value=70.0,
+            value=float(st.session_state.get("esc_rule_a_boundary", 55.0)),
+            step=0.5, key="esc_rule_a_boundary",
+            disabled=not rule_a_enabled,
+        )
+
+    with st.expander("Rule B — Multi-High Sub-score Escalation", expanded=True):
+        st.caption(
+            "If FRS >= minimum AND N or more sub-scores are High Risk (>= threshold), "
+            "escalate to High Risk. Catches cases where high-weight clean scores mask dangerous outliers."
+        )
+        rule_b_enabled = st.toggle(
+            "Enable Rule B", value=st.session_state.get("esc_rule_b_enabled", True),
+            key="esc_rule_b_enabled"
+        )
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            rule_b_frs_min = st.number_input(
+                "Min FRS to consider",
+                min_value=0.0, max_value=70.0,
+                value=float(st.session_state.get("esc_rule_b_frs_min", 50.0)),
+                step=1.0, key="esc_rule_b_frs_min",
+                disabled=not rule_b_enabled,
+            )
+        with col2:
+            rule_b_count = st.number_input(
+                "Min High sub-scores",
+                min_value=1, max_value=6,
+                value=int(st.session_state.get("esc_rule_b_count", 2)),
+                step=1, key="esc_rule_b_count",
+                disabled=not rule_b_enabled,
+            )
+        with col3:
+            rule_b_high_threshold = st.number_input(
+                "Sub-score High threshold",
+                min_value=50.0, max_value=90.0,
+                value=float(st.session_state.get("esc_rule_b_high_threshold", 65.0)),
+                step=1.0, key="esc_rule_b_high_threshold",
+                disabled=not rule_b_enabled,
+            )
+
+    st.info(
+        "⚡ Changes take effect on the next analysis run. "
+        "Escalated results will show the triggering rule in the AI Summary."
+    )
 
 
 # ══════════════════════════════════════════════════════════════════════════════
