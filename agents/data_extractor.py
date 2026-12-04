@@ -470,18 +470,22 @@ def fetch_gpt4o(company: str, year: int, bse_meta: dict = None,
         bse_str = f"BSE Code: {bse_meta.get('_bse_code', '')}" if bse_meta else ""
         nse_str = f"NSE Symbol: {nse_meta.get('_nse_symbol', '')}" if nse_meta else ""
 
-        prompt = f"""You are a financial forensics analyst specializing in Indian listed companies.
+        prompt = f"""You are a financial forensics analyst specializing in Indian listed companies on NSE and BSE.
 
-Extract data for {company} for THREE consecutive financial years.
+IMPORTANT: LedgerLens covers companies listed on NSE (National Stock Exchange of India) or BSE (Bombay Stock Exchange).
+Many large Indian companies (Infosys, Wipro, TCS, HDFC Bank, etc.) are dual-listed on both Indian and foreign exchanges — these ARE valid and you should return their actual NSE/BSE financials in Crore INR.
+ONLY return all numeric fields as 0 if the company has NO listing on NSE or BSE at all (e.g. Cognizant, Apple, Microsoft, Amazon are purely foreign-listed with no NSE/BSE presence).
+
 Company identifiers: {bse_str} {nse_str}
 
+Extract data for THREE consecutive financial years:
 FY{year}   = April {year-1} to March {year}      → suffix _t
 FY{year-1} = April {year-2} to March {year-1}    → suffix _t1
 FY{year-2} = April {year-3} to March {year-2}    → suffix _t2
 
 Return ONLY a JSON object with ALL keys below:
 
-FINANCIALS (values in Crore INR, numeric):
+FINANCIALS (values in Crore INR, numeric — use 0 for all if company is NOT NSE/BSE listed):
 revenue_t, revenue_t1, revenue_t2,
 receivables_t, receivables_t1, receivables_t2,
 cogs_t, cogs_t1, cogs_t2,
@@ -497,13 +501,13 @@ sga_t, sga_t1, sga_t2
 
 The JSON object must also include these three string fields with EXACTLY these key names:
 
-"auditor_text": (string) Based on your knowledge of {company}'s actual audit history, write 2-3 sentences. State the ACTUAL audit opinion type for FY{year} (unqualified/qualified/adverse/disclaimer). For well-run companies like Infosys or TCS, say clearly: "The auditor issued an unqualified opinion with no key audit matters raising fraud concerns." For companies with known issues (like Rajesh Exports, Yes Bank, IL&FS), name the ACTUAL red flags: going concern doubts, qualifications, emphasis of matter on receivables/inventory, auditor changes, etc.
+"auditor_text": (string) If company has NO NSE/BSE listing at all, return "NOT_LISTED". Otherwise, based on your knowledge of {company}'s actual audit history, write 2-3 sentences. State the ACTUAL audit opinion type for FY{year} (unqualified/qualified/adverse/disclaimer). For well-run companies like Infosys or TCS, say clearly: "The auditor issued an unqualified opinion with no key audit matters raising fraud concerns." For companies with known issues (like Rajesh Exports, Yes Bank, IL&FS), name the ACTUAL red flags.
 
-"mda_text": (string) Based on your knowledge of {company}'s actual management commentary for FY{year}, write 2-3 sentences. For clean companies, note: "Management commentary is consistent with reported financials; tone is measured and results-aligned." For companies with known issues, describe the specific disconnect: overly optimistic claims vs weak cash flows, revenue recognition concerns, aggressive growth claims without substance.
+"mda_text": (string) If company has NO NSE/BSE listing at all, return "NOT_LISTED". Otherwise, based on your knowledge of {company}'s actual management commentary for FY{year}, write 2-3 sentences describing the tone and consistency with financials.
 
-"related_party_summary": (string) Based on your knowledge of {company}, describe any ACTUAL significant related-party transactions, promoter loans, inter-company dealings, or circular transactions. For clean companies state: "No significant related-party transaction concerns identified." For companies with known issues, name the actual concerns.
+"related_party_summary": (string) If company has NO NSE/BSE listing at all, return "NOT_LISTED". Otherwise, describe any ACTUAL significant related-party transactions or concerns for {company}.
 
-Use actual reported figures. For unknown financials, estimate from industry ratios — do NOT use 0.
+Use only actual reported figures from NSE/BSE filings. Do NOT estimate or fabricate numbers for companies with no NSE/BSE listing.
 """
         response = client.chat.completions.create(
             model="gpt-4o",
@@ -630,9 +634,19 @@ def run_data_extractor(company: str, year: int, status_callback=None,
                 log(f"🤖 GPT-4o adding qualitative analysis (auditor/MD&A)...")
                 qual = fetch_gpt4o(company, year, log=log)
                 if qual:
-                    financials["auditor_text"] = qual.get("auditor_text", "")
-                    financials["mda_text"] = qual.get("mda_text", "")
-                    financials["related_party_summary"] = qual.get("related_party_summary", "")
+                    aud = qual.get("auditor_text", "")
+                    mda = qual.get("mda_text", "")
+                    rps = qual.get("related_party_summary", "")
+                    # Don't overwrite good yFinance financials with NOT_LISTED sentinel
+                    rev_ok = (financials.get("revenue_t", 0) or 0) > 0
+                    if aud == "NOT_LISTED" and rev_ok:
+                        log(f"  [DEBUG GPT] GPT qualitative returned NOT_LISTED but yFinance has valid revenue — ignoring sentinel")
+                        aud = f"Qualitative analysis not available for {company}."
+                        mda = f"MD&A analysis not available for {company}."
+                        rps = f"Related party data not available for {company}."
+                    financials["auditor_text"] = aud
+                    financials["mda_text"] = mda
+                    financials["related_party_summary"] = rps
                     source_label = "Yahoo Finance + GPT-4o (qualitative)"
 
     if data_source == "NSE Direct":
@@ -694,10 +708,14 @@ def run_data_extractor(company: str, year: int, status_callback=None,
         log(f"  [DEBUG GPT] mda_text     = {repr(str(financials.get('mda_text',''))[:150])}")
         log(f"  [DEBUG GPT] related_party_summary = {repr(str(financials.get('related_party_summary',''))[:150])}")
 
-        # ── Zero-data guard: GPT returned keys but no actual numbers ──────────
+        # ── Zero-data guard: GPT returned zeros or NOT_LISTED (non-NSE/BSE company) ──
         _rev = financials.get("revenue_t", 0) or 0
         _ta  = financials.get("total_assets_t", 0) or 0
-        if _rev == 0 and _ta == 0:
+        _not_listed = financials.get("auditor_text", "") == "NOT_LISTED"
+        # Only trigger NOT_LISTED guard if we also have no real financial data.
+        # If yFinance already gave us valid revenue/assets, trust those numbers
+        # even if GPT-4o qualitative fetch returned NOT_LISTED for some reason.
+        if (_rev == 0 and _ta == 0) or (_not_listed and _rev == 0 and _ta == 0):
             log(f"❌ GPT-4o returned zero financials for '{company}' — likely not an NSE/BSE listed company.")
             _slug = company.strip().title()
             return {
