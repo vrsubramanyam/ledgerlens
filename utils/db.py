@@ -93,7 +93,11 @@ class FRSResult(Base):
 
 
 def init_db():
-    Base.metadata.create_all(bind=engine)
+    try:
+        Base.metadata.create_all(bind=engine, checkfirst=True)
+    except Exception as e:
+        import sys
+        print(f"[db] init_db skipped (non-fatal): {e}", file=sys.stderr)
 
 
 def get_db():
