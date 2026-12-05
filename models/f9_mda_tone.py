@@ -118,6 +118,11 @@ def compute(mda_text: str, financials: dict = None) -> MDAResult:
         "as of my last update, i do not", "would likely focus on",
         "would likely highlight", "i don't have access",
         "are not available in my current dataset",
+        "as of the latest available information",
+        "as of my last update",
+        "based on available information",
+        "emphasizing their strategic initiatives to enhance operational",
+        "QUALITATIVE_UNKNOWN",
     )
     _is_placeholder = (not mda_text or not mda_text.strip() or
                        any(ph.lower() in mda_text.lower() for ph in _PLACEHOLDER_PHRASES))

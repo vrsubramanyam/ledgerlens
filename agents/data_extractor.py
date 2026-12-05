@@ -467,17 +467,22 @@ def _fetch_qualitative_only(company: str, year: int, log=None) -> Optional[dict]
         client = OpenAI(api_key=openai_key)
         prompt = f"""You are a financial analyst with deep knowledge of Indian listed companies (NSE/BSE).
 
-For {company} FY{year} (April {year-1} to March {year}), provide the following based on your knowledge of actual public filings and news:
+For {company} FY{year} (April {year-1} to March {year}), provide the following based ONLY on your actual knowledge of real public filings, auditor reports, and news for this specific company and year.
+
+IMPORTANT RULES:
+- If you have SPECIFIC, FACTUAL knowledge about {company} FY{year} auditor opinion, provide it.
+- If you do NOT have specific knowledge, set the value to exactly: "QUALITATIVE_UNKNOWN"
+- Do NOT guess, infer, or describe what a typical company's opinion "would be".
+- Do NOT say "unqualified" unless you actually know the FY{year} opinion was unqualified.
+- Focus ONLY on {company} FY{year} — do not mention other companies.
 
 Return ONLY a JSON object with exactly these three keys:
 
-"auditor_text": 2-3 sentences describing the actual auditor opinion for FY{year}. State whether it was unqualified, qualified, adverse, or disclaimer. Focus ONLY on {company} FY{year} — do not mention other companies. Be factual about any actual known red flags specific to this company and year.
+"auditor_text": The actual auditor opinion for {company} FY{year} (2-3 sentences), OR "QUALITATIVE_UNKNOWN" if you lack specific knowledge.
 
-"mda_text": 2-3 sentences describing {company} management's actual narrative tone in FY{year} annual report MD&A. Focus ONLY on {company} — do not mention other companies.
+"mda_text": The actual management narrative tone in {company} FY{year} MD&A (2-3 sentences), OR "QUALITATIVE_UNKNOWN" if you lack specific knowledge.
 
-"related_party_summary": 1-2 sentences about any significant related party transactions or concerns for FY{year}.
-
-This company IS listed on NSE/BSE. Do NOT return NOT_LISTED. Provide your best knowledge-based assessment.
+"related_party_summary": Significant related party transactions for {company} FY{year} (1-2 sentences), OR "QUALITATIVE_UNKNOWN" if you lack specific knowledge.
 """
         response = client.chat.completions.create(
             model="gpt-4o",

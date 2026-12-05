@@ -102,6 +102,11 @@ def compute(auditor_text: str, prior_year_text: str = "", _log=None) -> AuditorR
         "i do not have access", "do not have access to the specific",
         "as of my last update, i do not", "typically, the auditor's opinion would",
         "would likely", "would be stated as", "i don't have access",
+        "as of the latest available information",
+        "as of my last update",
+        "based on available information",
+        "there were no significant red flags or issues highlighted by the auditors specific",
+        "QUALITATIVE_UNKNOWN",
     )
     _is_placeholder = (not auditor_text or not auditor_text.strip() or
                        any(ph.lower() in auditor_text.lower() for ph in _PLACEHOLDER_PHRASES))
