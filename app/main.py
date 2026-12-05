@@ -3239,35 +3239,56 @@ def _pdf_safe(text: str) -> str:
 
 
 def _build_gauge_png(frs) -> bytes:
-    """Render FRS gauge chart to PNG bytes using Plotly + Kaleido."""
-    import plotly.graph_objects as go
-    fig = go.Figure(go.Indicator(
-        mode="gauge+number",
-        value=frs.frs,
-        domain={"x": [0, 1], "y": [0, 1]},
-        title={"text": "Fraud Risk Score", "font": {"size": 16}},
-        number={"font": {"size": 36}},
-        gauge={
-            "axis": {"range": [0, 100]},
-            "bar":  {"color": frs.band_color},
-            "steps": [
-                {"range": [0,  45], "color": "#D4EDDA"},
-                {"range": [45, 58], "color": "#FFF3CD"},
-                {"range": [58, 72], "color": "#FFE0B2"},
-                {"range": [72,100], "color": "#FFCDD2"},
-            ],
-            "threshold": {"line": {"color": "red", "width": 3},
-                          "thickness": 0.75, "value": 58},
-        }
-    ))
-    fig.update_layout(height=280, width=420, margin=dict(t=40, b=10, l=20, r=20),
-                      paper_bgcolor="white")
-    return fig.to_image(format="png", scale=2)
+    """Render FRS gauge chart to PNG bytes using matplotlib (headless-safe, no Kaleido)."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import io
+
+    fig, ax = plt.subplots(figsize=(4.2, 2.8), subplot_kw=dict(polar=True))
+    fig.patch.set_facecolor('white')
+
+    score = frs.frs
+    # Gauge spans upper half circle: left (pi) = 0, right (0) = 100
+    bands = [(0, 45, '#D4EDDA'), (45, 58, '#FFF3CD'), (58, 72, '#FFE0B2'), (72, 100, '#FFCDD2')]
+    for lo, hi, color in bands:
+        theta1 = np.pi * (1 - hi / 100)
+        theta2 = np.pi * (1 - lo / 100)
+        ax.barh(1, theta2 - theta1, left=theta1, height=0.45, color=color, edgecolor='white', linewidth=0.5)
+
+    # Needle pointing to score
+    needle_angle = np.pi * (1 - score / 100)
+    ax.annotate('', xy=(needle_angle, 0.85), xytext=(np.pi / 2, 0.05),
+                arrowprops=dict(arrowstyle='->', color='#333333', lw=2.5))
+
+    ax.set_theta_zero_location('W')
+    ax.set_theta_direction(-1)
+    ax.set_ylim(0, 1.4)
+    ax.set_yticks([])
+    ax.set_xticks([np.pi, np.pi * 0.75, np.pi * 0.5, np.pi * 0.25, 0])
+    ax.set_xticklabels(['0', '25', '50', '75', '100'], fontsize=7, color='#666')
+    ax.spines['polar'].set_visible(False)
+
+    ax.text(np.pi / 2, 1.35, "Fraud Risk Score", ha='center', va='center', fontsize=10, color='#333')
+    ax.text(np.pi / 2, 0.42, f"{score:.1f}", ha='center', va='center',
+            fontsize=22, fontweight='bold', color=frs.band_color)
+    ax.text(np.pi / 2, 0.20, frs.band, ha='center', va='center', fontsize=9, color=frs.band_color)
+
+    buf = io.BytesIO()
+    plt.savefig(buf, format='png', dpi=150, bbox_inches='tight', facecolor='white')
+    plt.close(fig)
+    buf.seek(0)
+    return buf.read()
 
 
 def _build_bars_png(frs) -> bytes:
-    """Render feature score bar chart to PNG bytes using Plotly + Kaleido."""
-    import plotly.graph_objects as go
+    """Render feature score bar chart to PNG bytes using matplotlib (headless-safe, no Kaleido)."""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    import io
+
     feat_names = {
         "F4": "F4: Beneish M-Score", "F5": "F5: Temporal Anomaly",
         "F6": "F6: Peer Benchmarking", "F7": "F7: Network Graph",
@@ -3276,25 +3297,30 @@ def _build_bars_png(frs) -> bytes:
     scores = [frs.feature_scores.get(f, 50) for f in feat_names]
     colors = ["#E74C3C" if s > 72 else "#E67E22" if s > 58 else "#F39C12" if s > 45 else "#2ECC71"
               for s in scores]
-    fig = go.Figure(go.Bar(
-        x=list(feat_names.values()),
-        y=scores,
-        text=[f"{s:.1f}" for s in scores],
-        textposition="outside",
-        marker_color=colors,
-    ))
-    fig.add_hline(y=58, line_dash="dash", line_color="orange",
-                  annotation_text="High Risk threshold (58)", annotation_position="top right")
-    fig.update_layout(
-        height=320, width=720,
-        margin=dict(t=30, b=80, l=30, r=20),
-        paper_bgcolor="white",
-        plot_bgcolor="white",
-        yaxis=dict(range=[0, 110], gridcolor="#eeeeee", title="Score (0-100)"),
-        xaxis=dict(tickangle=-20),
-        showlegend=False,
-    )
-    return fig.to_image(format="png", scale=2)
+
+    fig, ax = plt.subplots(figsize=(7.2, 3.2))
+    fig.patch.set_facecolor('white')
+    ax.set_facecolor('white')
+
+    bars = ax.bar(list(feat_names.values()), scores, color=colors, width=0.6, edgecolor='white')
+    for bar, sc in zip(bars, scores):
+        ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 1.5,
+                f"{sc:.1f}", ha='center', va='bottom', fontsize=9, fontweight='bold')
+
+    ax.axhline(y=58, linestyle='--', color='orange', linewidth=1.2, label='High Risk threshold (58)')
+    ax.set_ylim(0, 115)
+    ax.set_ylabel('Score (0–100)', fontsize=9)
+    ax.tick_params(axis='x', labelrotation=-20, labelsize=8)
+    ax.tick_params(axis='y', labelsize=8)
+    ax.grid(axis='y', color='#eeeeee', linewidth=0.8)
+    ax.legend(fontsize=8)
+    ax.set_title('Feature Score Analysis', fontsize=10, pad=8)
+
+    buf = io.BytesIO()
+    plt.savefig(buf, format='png', dpi=150, bbox_inches='tight', facecolor='white')
+    plt.close(fig)
+    buf.seek(0)
+    return buf.read()
 
 
 def _generate_gpt_narrative(co: str, yr: int, frs, results: dict) -> str:
