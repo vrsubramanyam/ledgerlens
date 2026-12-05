@@ -112,12 +112,22 @@ def compute(mda_text: str, financials: dict = None) -> MDAResult:
     financials: dict with actual_revenue_growth (and optionally actual_net_margin, actual_roa)
                 Used to check if narrative matches numbers.
     """
-    if not mda_text or not mda_text.strip():
+    _PLACEHOLDER_PHRASES = (
+        "not available", "md&a analysis not available", "NOT_LISTED",
+        "i do not have access", "do not have access to the specific",
+        "as of my last update, i do not", "would likely focus on",
+        "would likely highlight", "i don't have access",
+        "are not available in my current dataset",
+    )
+    _is_placeholder = (not mda_text or not mda_text.strip() or
+                       any(ph.lower() in mda_text.lower() for ph in _PLACEHOLDER_PHRASES))
+    if _is_placeholder:
+        # No real MD&A text — return neutral score (unknown ≠ clean)
         return MDAResult(
             tone_score=0.0, specificity_score=0.5, consistency_score=0.5,
-            normalised=30.0, flags=["⚠ No MD&A text available"],
+            normalised=50.0, flags=["⚠ No MD&A text available"],
             gpt_summary="No MD&A text provided.",
-            detail="No MD&A text — defaulting to low-risk neutral score."
+            detail="No MD&A text — defaulting to neutral score (50)."
         )
 
     # Keyword baseline

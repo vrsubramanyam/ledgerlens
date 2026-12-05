@@ -453,6 +453,46 @@ def _parse_screener_html(html: str, year: int) -> dict:
 # SOURCE 6: GPT-4o (OpenAI knowledge base — always available as fallback)
 # ══════════════════════════════════════════════════════════════════════════════
 
+def _fetch_qualitative_only(company: str, year: int, log=None) -> Optional[dict]:
+    """
+    Focused GPT-4o call for qualitative text only (auditor/MD&A/related party).
+    Used as fallback when the main fetch_gpt4o returns NOT_LISTED for a valid NSE/BSE company.
+    Simpler prompt with no financial data to avoid GPT confusion.
+    """
+    openai_key = os.getenv("OPENAI_API_KEY")
+    if not openai_key:
+        return None
+    try:
+        from openai import OpenAI
+        client = OpenAI(api_key=openai_key)
+        prompt = f"""You are a financial analyst with deep knowledge of Indian listed companies (NSE/BSE).
+
+For {company} FY{year} (April {year-1} to March {year}), provide the following based on your knowledge of actual public filings and news:
+
+Return ONLY a JSON object with exactly these three keys:
+
+"auditor_text": 2-3 sentences describing the actual auditor opinion for FY{year}. State whether it was unqualified, qualified, adverse, or disclaimer. Focus ONLY on {company} FY{year} — do not mention other companies. Be factual about any actual known red flags specific to this company and year.
+
+"mda_text": 2-3 sentences describing {company} management's actual narrative tone in FY{year} annual report MD&A. Focus ONLY on {company} — do not mention other companies.
+
+"related_party_summary": 1-2 sentences about any significant related party transactions or concerns for FY{year}.
+
+This company IS listed on NSE/BSE. Do NOT return NOT_LISTED. Provide your best knowledge-based assessment.
+"""
+        response = client.chat.completions.create(
+            model="gpt-4o",
+            messages=[{"role": "user", "content": prompt}],
+            response_format={"type": "json_object"},
+            temperature=0,
+        )
+        result = json.loads(response.choices[0].message.content)
+        if log: log(f"  [DEBUG GPT] Focused qualitative retry — auditor_text={repr(str(result.get('auditor_text',''))[:100])}")
+        return result
+    except Exception as e:
+        if log: log(f"  [DEBUG GPT] Focused qualitative retry failed: {e}")
+        return None
+
+
 def fetch_gpt4o(company: str, year: int, bse_meta: dict = None,
                 nse_meta: dict = None, log=None) -> Optional[dict]:
     """
@@ -640,10 +680,16 @@ def run_data_extractor(company: str, year: int, status_callback=None,
                     # Don't overwrite good yFinance financials with NOT_LISTED sentinel
                     rev_ok = (financials.get("revenue_t", 0) or 0) > 0
                     if aud == "NOT_LISTED" and rev_ok:
-                        log(f"  [DEBUG GPT] GPT qualitative returned NOT_LISTED but yFinance has valid revenue — ignoring sentinel")
-                        aud = f"Qualitative analysis not available for {company}."
-                        mda = f"MD&A analysis not available for {company}."
-                        rps = f"Related party data not available for {company}."
+                        log(f"  [DEBUG GPT] GPT qualitative returned NOT_LISTED but yFinance has valid revenue — retrying with focused qualitative prompt")
+                        qual2 = _fetch_qualitative_only(company, year, log=log)
+                        if qual2:
+                            aud = qual2.get("auditor_text", f"Qualitative analysis not available for {company}.")
+                            mda = qual2.get("mda_text", f"MD&A analysis not available for {company}.")
+                            rps = qual2.get("related_party_summary", f"Related party data not available for {company}.")
+                        else:
+                            aud = f"Qualitative analysis not available for {company}."
+                            mda = f"MD&A analysis not available for {company}."
+                            rps = f"Related party data not available for {company}."
                     financials["auditor_text"] = aud
                     financials["mda_text"] = mda
                     financials["related_party_summary"] = rps

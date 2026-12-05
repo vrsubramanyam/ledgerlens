@@ -97,12 +97,20 @@ def compute(auditor_text: str, prior_year_text: str = "", _log=None) -> AuditorR
     auditor_text:    current year auditor report text
     prior_year_text: prior year for YoY delta (optional)
     """
-    if not auditor_text or not auditor_text.strip():
-        # No text: return neutral medium score
+    _PLACEHOLDER_PHRASES = (
+        "not available", "qualitative analysis not available", "NOT_LISTED",
+        "i do not have access", "do not have access to the specific",
+        "as of my last update, i do not", "typically, the auditor's opinion would",
+        "would likely", "would be stated as", "i don't have access",
+    )
+    _is_placeholder = (not auditor_text or not auditor_text.strip() or
+                       any(ph.lower() in auditor_text.lower() for ph in _PLACEHOLDER_PHRASES))
+    if _is_placeholder:
+        # No real auditor text — return neutral score (unknown ≠ clean)
         return AuditorResult(
             opinion_type="Unknown", sentiment_score=0.0, yoy_delta=0.0,
             normalised=50.0, key_phrases=[], flags=["⚠ No auditor text available"],
-            detail="No auditor text provided — defaulting to neutral score."
+            detail="No auditor text provided — defaulting to neutral score (50)."
         )
 
     # Try FinBERT if available
