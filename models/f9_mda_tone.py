@@ -169,16 +169,30 @@ def compute(mda_text: str, financials: dict = None) -> MDAResult:
     for rf in red_flags:
         flags.append(f"⚠ Red flag: '{rf}' mentioned in MD&A")
 
+    # Distress keywords — management acknowledging crisis = high risk signal
+    _DISTRESS_KW = [
+        "stressed assets", "capital infusion", "npa", "non-performing",
+        "moratorium", "rbi intervention", "going concern", "liquidity crisis",
+        "debt restructuring", "loan default", "asset quality", "provisioning",
+        "write-off", "write off", "haircut", "resolution plan", "insolvency",
+        "capital adequacy", "stressed portfolio", "stressed book",
+    ]
+    distress_hits = sum(1 for kw in _DISTRESS_KW if kw in mda_text.lower())
+    # Pessimistic tone + distress keywords = management admitting crisis = high risk
+    # (negative tone alone on a genuinely bad company is honest, but distress terms escalate)
+    distress_penalty = min(distress_hits * 12, 40)  # up to 40 pts, capped
+
     # Risk score:
     # - Unjustified optimism (high tone + low consistency) = high risk
-    # - Pessimistic but honest (low tone + decent consistency) = low risk
+    # - Pessimistic + distress keywords (management admits crisis) = high risk
     # - Red flags = direct penalty
-    risk_from_tone = max(0, tone) * 35           # 0–35
+    risk_from_tone = max(0, tone) * 35           # 0–35 (unjustified optimism)
     risk_from_consistency = (1 - consistency) * 50   # 0–50
-    normalised = float(min(risk_from_tone + risk_from_consistency + red_flag_penalty, 100))
+    normalised = float(min(risk_from_tone + risk_from_consistency + red_flag_penalty + distress_penalty, 100))
 
     detail = (f"Tone = {tone:+.2f}. Specificity = {specificity:.2f}. "
               f"Consistency = {consistency:.2f}. RedFlags = {len(red_flags)}. "
+              f"DistressHits = {distress_hits} (+{distress_penalty:.0f}pts). "
               f"Risk = {normalised:.0f}/100.")
 
     return MDAResult(

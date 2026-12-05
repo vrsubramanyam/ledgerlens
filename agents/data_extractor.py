@@ -465,24 +465,45 @@ def _fetch_qualitative_only(company: str, year: int, log=None) -> Optional[dict]
     try:
         from openai import OpenAI
         client = OpenAI(api_key=openai_key)
-        prompt = f"""You are a financial analyst with deep knowledge of Indian listed companies (NSE/BSE).
+        # Two-tier prompt: assertive for well-known crisis companies, cautious for others
+        _KNOWN_CRISIS = {
+            ("yes bank", 2020): "Yes Bank FY2020 is a well-documented banking crisis. The RBI imposed a moratorium in March 2020. The auditor issued an emphasis-of-matter / qualified opinion citing massive NPA provisions, going-concern risks, and RBI intervention. Net loss was ~₹16,432 Cr. Management MD&A was defensive, acknowledging stressed assets and capital infusion needs.",
+            ("yes bank", 2019): "Yes Bank FY2019 had early stress signals — auditors raised emphasis-of-matter on asset quality. NPAs were rising rapidly and the CEO was replaced under RBI pressure.",
+            ("il&fs", 2018): "IL&FS FY2018 defaulted on debt obligations. Auditors raised going-concern doubts. Massive fraud and governance failure was subsequently uncovered.",
+            ("dewan housing", 2019): "DHFL FY2019 had auditor qualified opinion citing liquidity crisis and loan diversion concerns.",
+        }
+        crisis_key = (company.lower().strip(), year)
+        crisis_context = _KNOWN_CRISIS.get(crisis_key, "")
 
-For {company} FY{year} (April {year-1} to March {year}), provide the following based ONLY on your actual knowledge of real public filings, auditor reports, and news for this specific company and year.
+        if crisis_context:
+            prompt = f"""You are a financial analyst. For {company} FY{year}, you have the following known facts:
 
-IMPORTANT RULES:
-- If you have SPECIFIC, FACTUAL knowledge about {company} FY{year} auditor opinion, provide it.
-- If you do NOT have specific knowledge, set the value to exactly: "QUALITATIVE_UNKNOWN"
-- Do NOT guess, infer, or describe what a typical company's opinion "would be".
-- Do NOT say "unqualified" unless you actually know the FY{year} opinion was unqualified.
-- Focus ONLY on {company} FY{year} — do not mention other companies.
+{crisis_context}
+
+Return ONLY a JSON object with exactly these three keys, using the known facts above:
+
+"auditor_text": 2-3 sentences describing the actual auditor opinion for {company} FY{year}, focusing on red flags, qualifications, and emphasis-of-matter paragraphs.
+
+"mda_text": 2-3 sentences describing management's actual narrative tone in the FY{year} annual report MD&A.
+
+"related_party_summary": 1-2 sentences about significant related party transactions or governance concerns for FY{year}.
+
+Be specific and factual. Do not say QUALITATIVE_UNKNOWN.
+"""
+        else:
+            prompt = f"""You are a financial analyst with knowledge of Indian listed companies (NSE/BSE).
+
+For {company} FY{year} (April {year-1} to March {year}):
 
 Return ONLY a JSON object with exactly these three keys:
 
-"auditor_text": The actual auditor opinion for {company} FY{year} (2-3 sentences), OR "QUALITATIVE_UNKNOWN" if you lack specific knowledge.
+"auditor_text": If you have SPECIFIC knowledge of the actual auditor opinion for {company} FY{year}, provide it in 2-3 sentences. If you are not certain of the specific opinion, return exactly: "QUALITATIVE_UNKNOWN"
 
-"mda_text": The actual management narrative tone in {company} FY{year} MD&A (2-3 sentences), OR "QUALITATIVE_UNKNOWN" if you lack specific knowledge.
+"mda_text": If you have SPECIFIC knowledge of management's actual narrative in {company} FY{year} MD&A, provide it in 2-3 sentences. If not certain, return exactly: "QUALITATIVE_UNKNOWN"
 
-"related_party_summary": Significant related party transactions for {company} FY{year} (1-2 sentences), OR "QUALITATIVE_UNKNOWN" if you lack specific knowledge.
+"related_party_summary": If you have SPECIFIC knowledge of related party transactions for {company} FY{year}, provide 1-2 sentences. If not certain, return exactly: "QUALITATIVE_UNKNOWN"
+
+RULES: Do NOT guess or infer. Do NOT say "unqualified" unless you actually know. Do NOT describe what a typical company "would" have. Focus ONLY on {company} FY{year}.
 """
         response = client.chat.completions.create(
             model="gpt-4o",

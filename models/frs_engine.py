@@ -40,7 +40,7 @@ BANDS = [
 class EscalationConfig:
     """
     Rule engine config for FRS band escalation.
-    Both rules are evaluated independently — either can trigger escalation.
+    All rules are evaluated independently — any can trigger escalation.
 
     Rule A — Lower boundary override:
         If frs >= rule_a_boundary, treat as High Risk (overrides Medium band only).
@@ -50,6 +50,12 @@ class EscalationConfig:
         If frs >= rule_b_frs_min AND the number of sub-scores >= rule_b_high_threshold
         is >= rule_b_count, escalate to High Risk.
         Set rule_b_enabled=False to disable.
+
+    Rule C — Auditor signal escalation:
+        If F8 (Auditor NLP) >= rule_c_f8_threshold AND frs >= rule_c_frs_min,
+        escalate to High Risk. Rationale: a qualified/adverse auditor opinion is
+        a strong standalone fraud/crisis signal regardless of other sub-scores.
+        Set rule_c_enabled=False to disable.
     """
     # Rule A
     rule_a_enabled: bool = False
@@ -60,6 +66,11 @@ class EscalationConfig:
     rule_b_frs_min: float = 50.0        # minimum FRS to consider escalation
     rule_b_count: int = 2               # number of sub-scores that must be High
     rule_b_high_threshold: float = 65.0 # sub-score value considered "High Risk"
+
+    # Rule C
+    rule_c_enabled: bool = True
+    rule_c_f8_threshold: float = 65.0   # F8 (Auditor NLP) >= this → potential escalation
+    rule_c_frs_min: float = 50.0        # minimum FRS to also require (avoids false positives)
 
 
 # Default escalation config (used when none passed to compute())
@@ -132,6 +143,17 @@ def compute(
                 escalation_reason = (
                     f"Rule B: {high_count} sub-scores >= {ec.rule_b_high_threshold:.0f} "
                     f"with FRS {frs:.1f} >= {ec.rule_b_frs_min:.0f}"
+                )
+
+        # Rule C: auditor signal escalation
+        # A qualified/adverse auditor opinion (F8 >= 65) + overall FRS >= 50 → High Risk
+        if not escalated and ec.rule_c_enabled and frs >= ec.rule_c_frs_min:
+            f8_score = scores.get("F8", 0)
+            if f8_score >= ec.rule_c_f8_threshold:
+                escalated = True
+                escalation_reason = (
+                    f"Rule C: Auditor NLP (F8={f8_score:.0f}) >= {ec.rule_c_f8_threshold:.0f} "
+                    f"with FRS {frs:.1f} >= {ec.rule_c_frs_min:.0f} — qualified/adverse auditor opinion"
                 )
 
         if escalated:
@@ -242,4 +264,3 @@ def compute(
 
 # Alias for backward compatibility
 compute_frs = compute
- 
