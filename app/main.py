@@ -1216,6 +1216,115 @@ def _tab_pdf_upload(use_sample=False):
         if yf_ticker:
             st.caption(f"📡 Will fetch historical data for **{yf_ticker}** from Yahoo Finance.")
 
+    # ── NSE Annual Report Links (live fetch) ─────────────────────────────────
+    if company and not use_sample:
+        _ticker_bare = yf_ticker.replace(".NS", "").strip() if yf_ticker else ""
+
+        fetch_btn_col, _ = st.columns([2, 3])
+        with fetch_btn_col:
+            fetch_links_clicked = st.button("📎 Fetch Annual Report Links from NSE", key="fetch_nse_links")
+
+        if fetch_links_clicked or st.session_state.get("nse_links_fetched"):
+            st.session_state["nse_links_fetched"] = True
+            with st.spinner("🔍 Fetching annual report links from NSE..."):
+
+                def _fetch_nse_annual_links(symbol: str):
+                    """Hit NSE corporate filings API and return list of annual report dicts."""
+                    import requests as _req
+                    _HEADERS = {
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                        "Accept": "application/json, text/plain, */*",
+                        "Accept-Language": "en-US,en;q=0.9",
+                        "Referer": "https://www.nseindia.com/",
+                        "X-Requested-With": "XMLHttpRequest",
+                    }
+                    sess = _req.Session()
+                    # Must get session cookie first
+                    sess.get("https://www.nseindia.com", headers=_HEADERS, timeout=10)
+                    # Corporate filings — annual reports
+                    url = (
+                        f"https://www.nseindia.com/api/annual-reports"
+                        f"?index=equities&symbol={symbol.upper()}&start=0&end=10"
+                    )
+                    r = sess.get(url, headers=_HEADERS, timeout=15)
+                    r.raise_for_status()
+                    return r.json()  # list of {fileName, fromDate, toDate, ...}
+
+                def _resolve_nse_symbol(company_name: str, ticker_hint: str):
+                    """Resolve company name → NSE symbol via autocomplete API."""
+                    import requests as _req
+                    _HEADERS = {
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                        "Accept": "application/json, text/plain, */*",
+                        "Referer": "https://www.nseindia.com/",
+                    }
+                    if ticker_hint:
+                        return ticker_hint.upper()
+                    sess = _req.Session()
+                    sess.get("https://www.nseindia.com", headers=_HEADERS, timeout=10)
+                    url = f"https://www.nseindia.com/api/search/autocomplete?q={company_name}"
+                    r = sess.get(url, headers={**_HEADERS, "Referer": "https://www.nseindia.com/"}, timeout=10)
+                    data = r.json()
+                    syms = data.get("symbols", [])
+                    if syms:
+                        return syms[0]["symbol"]
+                    return None
+
+                try:
+                    sym = _resolve_nse_symbol(company, _ticker_bare)
+                    if not sym:
+                        st.warning(f"⚠️ Could not resolve NSE symbol for **{company}**. Try entering the ticker manually above.")
+                    else:
+                        raw = _fetch_nse_annual_links(sym)
+                        # NSE API returns either a list directly, or {"data": [...]} or {"annualReports": [...]}
+                        if isinstance(raw, list):
+                            filings = raw
+                        elif isinstance(raw, dict):
+                            filings = (
+                                raw.get("data") or
+                                raw.get("annualReports") or
+                                raw.get("annual_reports") or
+                                raw.get("filings") or
+                                []
+                            )
+                            # Debug: show raw keys if still empty
+                            if not filings:
+                                st.caption(f"[DEBUG] NSE response keys: {list(raw.keys())}")
+                                st.json(raw)  # show raw so we can adjust
+                        else:
+                            filings = []
+
+                        if not filings:
+                            st.info(f"ℹ️ No annual report filings found for **{sym}** on NSE.")
+                        else:
+                            st.success(f"✅ Found **{len(filings)}** annual report(s) for **{sym}** on NSE:")
+                            if filings:
+                                # Show field names from first record once so we can tune labels
+                                _sample_keys = list(filings[0].keys())
+                                st.caption(f"[DEBUG] Filing keys: {_sample_keys} | Sample: {filings[0]}")
+                            for f in filings[:8]:  # show latest 8
+                                fname = f.get("fileName", "") or f.get("filename", "") or f.get("file", "")
+                                from_date = f.get("fromDate", "") or f.get("from_date", "")
+                                to_date   = f.get("toDate", "") or f.get("to_date", "")
+                                label = f.get("desc", "") or f.get("description", "") or ""
+                                period = f"{from_date} → {to_date}" if from_date else ""
+                                if fname:
+                                    # fileName is already a full URL (nsearchives.nseindia.in/...)
+                                    if fname.startswith("http"):
+                                        pdf_url = fname
+                                    else:
+                                        pdf_url = f"https://nsearchives.nseindia.in/annual_reports/{fname}"
+                                    display = label if label else fname.split("/")[-1]
+                                    period_str = f"  `{period}`" if period else ""
+                                    st.markdown(f"📄 [{display}]({pdf_url}){period_str}")
+                            st.caption("💡 Click a link to open/download the PDF, then upload it above.")
+                except Exception as e:
+                    st.warning(f"⚠️ Could not fetch NSE links: {e}")
+                    st.markdown(
+                        f"Try manually: [NSE Annual Reports for {company}]"
+                        f"(https://www.nseindia.com/companies-listing/corporate-filings-annual-reports)"
+                    )
+
     if use_sample:
         st.info("📌 Using RIL FY2025 sample data — no PDF needed for demo.")
 
