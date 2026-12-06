@@ -2260,10 +2260,13 @@ def _render_result(data, key_suffix=""):
 
     # ── Detail expanders per feature ──────────────────────────────────────────
     st.markdown("### Feature Details")
+    # Agent pipeline stores keys as uppercase ("F4"), manual path as lowercase ("f4")
+    # Normalise to uppercase for a single lookup path
+    _res_upper = {k.upper(): v for k, v in res.items()} if res else {}
     feature_data = {
-        "F4": res.get("f4"), "F5": res.get("f5"),
-        "F6": res.get("f6"), "F7": res.get("f7"),
-        "F8": res.get("f8"), "F9": res.get("f9"),
+        "F4": _res_upper.get("F4"), "F5": _res_upper.get("F5"),
+        "F6": _res_upper.get("F6"), "F7": _res_upper.get("F7"),
+        "F8": _res_upper.get("F8"), "F9": _res_upper.get("F9"),
     }
     for fid, fname in feat_names.items():
         r = feature_data.get(fid)
@@ -3534,8 +3537,12 @@ def _generate_pdf_report(data: dict) -> bytes:
     # ── Per-Feature Detail ────────────────────────────────────────────────────
     section_header(pdf, "Detailed Feature Analysis")
 
+    # Agent pipeline stores keys as uppercase ("F4"), manual path as lowercase ("f4")
+    # Normalise to uppercase for a single lookup path (mirrors UI fix in _render_result)
+    _pdf_results_upper = {k.upper(): v for k, v in results.items()} if results else {}
+
     for fid, meta in FEAT_META.items():
-        r   = results.get(meta["key"])
+        r   = _pdf_results_upper.get(meta["key"].upper())
         sc  = frs.feature_scores.get(fid, 50)
         band = risk_band_label(sc)
         br, bg, bb = BAND_COLORS.get(band.split()[0], (150,150,150))
@@ -3546,26 +3553,42 @@ def _generate_pdf_report(data: dict) -> bytes:
         pdf.cell(0, 8, _pdf_safe(f"{meta['name']}  —  {sc:.1f}/100  ({band})"), ln=True)
         pdf.set_text_color(60, 60, 60)
 
-        # Description
+        # Description — always reset X before multi_cell so width-0 has full page room
         pdf.set_font("Helvetica", "I", 9)
+        pdf.set_left_margin(15)
+        pdf.set_x(15)
         pdf.multi_cell(0, 6, _pdf_safe(meta["desc"]))
 
         # Detail from model result
         if r:
-            detail = getattr(r, "detail", "")
-            if detail:
-                pdf.set_font("Helvetica", "", 10)
-                pdf.set_text_color(0, 0, 0)
-                pdf.multi_cell(0, 6, _pdf_safe(f"Finding: {detail}"))
+            try:
+                detail = getattr(r, "detail", "") or ""
+                if detail:
+                    # Truncate + strip to avoid FPDF rendering errors on unusual chars
+                    detail_safe = _pdf_safe(str(detail))[:800].strip()
+                    if detail_safe:
+                        pdf.set_font("Helvetica", "", 10)
+                        pdf.set_text_color(0, 0, 0)
+                        pdf.set_left_margin(15)
+                        pdf.set_x(15)
+                        pdf.multi_cell(0, 6, f"Finding: {detail_safe}")
 
-            # Flags
-            flags = getattr(r, "flags", [])
-            if flags:
-                pdf.set_font("Helvetica", "B", 10)
-                pdf.set_text_color(200, 80, 0)
-                for flag in flags:
-                    pdf.multi_cell(0, 6, _pdf_safe(f"  {flag}"))
+                # Flags
+                flags = getattr(r, "flags", []) or []
+                if flags:
+                    pdf.set_font("Helvetica", "B", 10)
+                    pdf.set_text_color(200, 80, 0)
+                    for flag in flags:
+                        flag_safe = _pdf_safe(str(flag))[:300].strip()
+                        if flag_safe:
+                            pdf.set_left_margin(15)
+                            pdf.set_x(15)
+                            pdf.multi_cell(0, 6, f"  {flag_safe}")
+                    pdf.set_text_color(0, 0, 0)
+            except Exception:
+                # Never let a bad detail string crash the whole PDF
                 pdf.set_text_color(0, 0, 0)
+                pass
 
         pdf.set_draw_color(200, 200, 200)
         pdf.set_line_width(0.3)

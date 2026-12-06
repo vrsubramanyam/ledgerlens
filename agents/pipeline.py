@@ -138,10 +138,14 @@ def run_pipeline(
     # ── HITL Gates 2-4 (conditional) ──────────────────────────────────────────
     feature_scores = state.frs_result.feature_scores if state.frs_result else {}
     frs_score = state.frs_result.frs if state.frs_result else 0
+    # If Rule C/B escalated the band to High/Critical, treat FRS as 66 for gate checks
+    # so G4 fires even when the raw numeric FRS is below 65 (e.g. Yes Bank FRS=50.9 → High via Rule C)
+    _escalated_band = state.frs_result.band if state.frs_result else "Low"
+    _gate_frs = 66.0 if _escalated_band in ("High", "Critical") else frs_score
 
     for gate_num in [2, 3, 4]:
         gate_def = GATES[gate_num]
-        if gate_def["triggered_when"](frs_score, feature_scores):
+        if gate_def["triggered_when"](_gate_frs, feature_scores):
             gate = {
                 "gate_num": gate_num,
                 "id": gate_def["id"],

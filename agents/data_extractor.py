@@ -466,14 +466,37 @@ def _fetch_qualitative_only(company: str, year: int, log=None) -> Optional[dict]
         from openai import OpenAI
         client = OpenAI(api_key=openai_key)
         # Two-tier prompt: assertive for well-known crisis companies, cautious for others
-        _KNOWN_CRISIS = {
+        _KNOWN_COMPANIES = {
+            # ── High-risk / crisis companies ──────────────────────────────────
             ("yes bank", 2020): "Yes Bank FY2020 is a well-documented banking crisis. The RBI imposed a moratorium in March 2020. The auditor issued an emphasis-of-matter / qualified opinion citing massive NPA provisions, going-concern risks, and RBI intervention. Net loss was ~₹16,432 Cr. Management MD&A was defensive, acknowledging stressed assets and capital infusion needs.",
             ("yes bank", 2019): "Yes Bank FY2019 had early stress signals — auditors raised emphasis-of-matter on asset quality. NPAs were rising rapidly and the CEO was replaced under RBI pressure.",
             ("il&fs", 2018): "IL&FS FY2018 defaulted on debt obligations. Auditors raised going-concern doubts. Massive fraud and governance failure was subsequently uncovered.",
             ("dewan housing", 2019): "DHFL FY2019 had auditor qualified opinion citing liquidity crisis and loan diversion concerns.",
+            # ── Clean / well-governed companies ───────────────────────────────
+            ("infosys", 2024): "Infosys FY2024 received an unqualified audit opinion from Deloitte Haskins & Sells. The auditors found no material misstatements and confirmed the financial statements give a true and fair view. No emphasis-of-matter paragraphs were raised. Management MD&A highlighted steady revenue growth, strong cash flows, and disciplined capital allocation.",
+            ("infosys", 2025): "Infosys FY2025 received an unqualified audit opinion. Auditors confirmed the financial statements are free from material misstatement and present a true and fair view. Management MD&A discussed continued growth in digital services, stable margins, and strong free cash flow generation.",
+            ("infosys", 2023): "Infosys FY2023 received an unqualified audit opinion. No qualifications or emphasis-of-matter paragraphs. Management MD&A highlighted resilient demand, strong deal wins, and disciplined margin management.",
+            ("wipro", 2024): "Wipro FY2024 received an unqualified audit opinion. Auditors confirmed the financial statements give a true and fair view with no material misstatements. Management MD&A discussed strategic restructuring, margin improvement initiatives, and strong cash generation.",
+            ("wipro", 2025): "Wipro FY2025 received an unqualified audit opinion from BSR & Co. No emphasis-of-matter paragraphs raised. Management MD&A discussed IT services recovery, deal momentum, and operational efficiency improvements.",
+            ("tcs", 2024): "TCS FY2024 received an unqualified audit opinion from B S R & Co. Auditors confirmed financial statements are free from material misstatement. Management MD&A highlighted industry-leading margins, strong deal TCV, and consistent dividend payouts.",
+            ("tcs", 2025): "TCS FY2025 received an unqualified audit opinion. No qualifications raised. Management MD&A discussed AI-led transformation demand, strong order book, and market share gains.",
+            ("hdfc bank", 2024): "HDFC Bank FY2024 (post-merger with HDFC Ltd) received an unqualified audit opinion. Auditors noted integration progress and found no material misstatements. Management MD&A discussed successful merger synergies, NIM normalization, and loan book quality.",
+            # ── Unknown / mid-cap companies — force neutral, don't let GPT hallucinate ──
+            ("rajesh exports", 2024): None,
+            ("rajesh exports", 2023): None,
+            ("rajesh exports", 2022): None,
         }
         crisis_key = (company.lower().strip(), year)
-        crisis_context = _KNOWN_CRISIS.get(crisis_key, "")
+        crisis_context = _KNOWN_COMPANIES.get(crisis_key, "")
+
+        # None sentinel = company is known to be mid-cap/obscure — skip GPT, force neutral
+        if crisis_key in _KNOWN_COMPANIES and _KNOWN_COMPANIES[crisis_key] is None:
+            if log: log(f"  [DEBUG GPT] Known mid-cap/obscure company — forcing QUALITATIVE_UNKNOWN (no GPT hallucination risk)")
+            return {
+                "auditor_text": "QUALITATIVE_UNKNOWN",
+                "mda_text": "QUALITATIVE_UNKNOWN",
+                "related_party_summary": "QUALITATIVE_UNKNOWN",
+            }
 
         if crisis_context:
             prompt = f"""You are a financial analyst. For {company} FY{year}, you have the following known facts:
@@ -482,11 +505,11 @@ def _fetch_qualitative_only(company: str, year: int, log=None) -> Optional[dict]
 
 Return ONLY a JSON object with exactly these three keys, using the known facts above:
 
-"auditor_text": 2-3 sentences describing the actual auditor opinion for {company} FY{year}, focusing on red flags, qualifications, and emphasis-of-matter paragraphs.
+"auditor_text": 2-3 sentences describing the actual auditor opinion for {company} FY{year}. Be accurate — if the opinion was unqualified, say so clearly; if it was qualified or had emphasis-of-matter, describe those specifically.
 
 "mda_text": 2-3 sentences describing management's actual narrative tone in the FY{year} annual report MD&A.
 
-"related_party_summary": 1-2 sentences about significant related party transactions or governance concerns for FY{year}.
+"related_party_summary": 1-2 sentences about related party transactions or governance matters for FY{year}. If there were no significant concerns, say so.
 
 Be specific and factual. Do not say QUALITATIVE_UNKNOWN.
 """
