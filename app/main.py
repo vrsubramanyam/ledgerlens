@@ -2902,28 +2902,20 @@ def _extract_from_pdf(uploaded_file) -> dict:
 
     section_pages = {"pl": [], "bs": [], "cf": [], "auditor": [], "mda": []}
 
-    # ---- Pass 1: fast heading scan using pypdfium2 (5-10x faster than pdfplumber) ----
-    # pypdfium2 uses a compiled C library — much faster on Cloud's slow CPU.
-    # We only need the first line of each page to detect section headings.
+    # ---- Pass 1: heading scan using pdfplumber with 20% top-crop (stop-early) ----
+    # pypdfium2 segfaults on Cloud with these PDFs — use pdfplumber only.
+    # Crop to top 20% so we only parse the heading text, not full-page tables.
     print("[DEBUG PDF] Scanning pages to locate financial statements, auditor report, and MD&A…")
-    try:
-        import pypdfium2 as pdfium
-        doc = pdfium.PdfDocument(io.BytesIO(raw_bytes))
-        total_pages = len(doc)
-        print(f"[DEBUG PDF] Total pages: {total_pages} (using pypdfium2 fast scan)")
+    with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
+        total_pages = len(pdf.pages)
+        print(f"[DEBUG PDF] Total pages: {total_pages} (pdfplumber crop scan)")
         scan_limit = min(total_pages, 400)
         print(f"[DEBUG PDF] Scanning up to {scan_limit} pages (stop-early when all sections found)")
         for i in range(scan_limit):
-            page = doc.get_page(i)
-            textpage = page.get_textpage()
-            # get_text_range() with no args extracts all text; handle both API styles
-            try:
-                page_text = textpage.get_text_range() or ""
-            except TypeError:
-                page_text = textpage.get_text_range(0, -1) or ""
-            first_line = page_text.split("\n")[0].strip()
-            page.close()
-            # Skip continuation pages (contd.)
+            page = pdf.pages[i]
+            # Crop to top 20% — heading is always here, faster than full page extract
+            top_strip = page.crop((0, 0, page.width, page.height * 0.20))
+            first_line = (top_strip.extract_text() or "").split("\n")[0].strip()
             if re.search(r"\(contd\.?\)", first_line, re.I):
                 continue
             for key, pat in fin_keywords.items():
@@ -2933,35 +2925,9 @@ def _extract_from_pdf(uploaded_file) -> dict:
                 section_pages["auditor"].append(i)
             if mda_kw.search(first_line):
                 section_pages["mda"].append(i)
-            # Stop early once all 5 sections found
             if all(section_pages[k] for k in ["pl", "bs", "cf", "auditor", "mda"]):
-                print(f"[DEBUG PDF] All sections found at page {i} — stopping scan early (pypdfium2)")
+                print(f"[DEBUG PDF] All sections found at page {i} — stopping scan early (pdfplumber crop)")
                 break
-        doc.close()
-    except Exception as pdfium_err:
-        # Fallback to pdfplumber if pypdfium2 unavailable
-        print(f"[DEBUG PDF] pypdfium2 error ({pdfium_err.__class__.__name__}: {pdfium_err}), falling back to pdfplumber")
-        with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
-            total_pages = len(pdf.pages)
-            print(f"[DEBUG PDF] Total pages: {total_pages} (pdfplumber fallback)")
-            scan_limit = min(total_pages, 400)
-            for i in range(scan_limit):
-                page = pdf.pages[i]
-                # Crop to top 20% — heading is always here, faster than full page extract
-                top_strip = page.crop((0, 0, page.width, page.height * 0.20))
-                first_line = (top_strip.extract_text() or "").split("\n")[0].strip()
-                if re.search(r"\(contd\.?\)", first_line, re.I):
-                    continue
-                for key, pat in fin_keywords.items():
-                    if pat.search(first_line):
-                        section_pages[key].append(i)
-                if auditor_kw.search(first_line):
-                    section_pages["auditor"].append(i)
-                if mda_kw.search(first_line):
-                    section_pages["mda"].append(i)
-                if all(section_pages[k] for k in ["pl", "bs", "cf", "auditor", "mda"]):
-                    print(f"[DEBUG PDF] All sections found at page {i} — stopping scan early (pdfplumber crop)")
-                    break
 
     print(f"[DEBUG PDF] P&L pages (0-idx): {section_pages['pl']}")
     print(f"[DEBUG PDF] Balance Sheet pages: {section_pages['bs']}")
