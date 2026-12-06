@@ -2800,15 +2800,37 @@ def _extract_and_merge_pdfs(uploaded_files: list, progress_cb=None) -> dict:
 
     n = len(uploaded_files)
     print(f"[DEBUG MERGE] Extracting {n} PDFs…")
-    extracted = []
-    for i, uf in enumerate(uploaded_files):
-        short = uf.name[:40] + "…" if len(uf.name) > 40 else uf.name
-        _progress(f"📄 Scanning PDF {i+1}/{n}: {short}", i)
-        print(f"[DEBUG MERGE] Processing: {uf.name}")
-        d = _extract_from_pdf(uf)
-        d["_source_name"] = uf.name
-        extracted.append(d)
-        _progress(f"✅ Extracted PDF {i+1}/{n}: {short}", i+1)
+    _progress(f"📄 Extracting {n} PDFs in parallel…", 0)
+
+    # Pre-read all uploaded file bytes BEFORE threading (Streamlit UploadedFile is not thread-safe)
+    pdf_items = []
+    for uf in uploaded_files:
+        pdf_items.append({"name": uf.name, "bytes": uf.read()})
+
+    def _extract_one(item):
+        import io as _io
+        # Wrap bytes back into a file-like object for _extract_from_pdf
+        class _FakePDF:
+            def __init__(self, name, data):
+                self.name = name
+                self._data = data
+            def read(self):
+                return self._data
+        print(f"[DEBUG MERGE] Processing: {item['name']}")
+        d = _extract_from_pdf(_FakePDF(item["name"], item["bytes"]))
+        d["_source_name"] = item["name"]
+        return d
+
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    extracted = [None] * n
+    with ThreadPoolExecutor(max_workers=n) as pool:
+        future_to_idx = {pool.submit(_extract_one, pdf_items[i]): i for i in range(n)}
+        done = 0
+        for future in as_completed(future_to_idx):
+            idx = future_to_idx[future]
+            extracted[idx] = future.result()
+            done += 1
+            _progress(f"✅ Extracted PDF {done}/{n}", done)
 
     # Sort by revenue descending — highest revenue = most recent year (usually)
     extracted.sort(key=lambda d: d.get("financials", {}).get("revenue_t", 0), reverse=True)
@@ -2884,7 +2906,11 @@ def _extract_from_pdf(uploaded_file) -> dict:
     with pdfplumber.open(io.BytesIO(raw_bytes)) as pdf:
         total_pages = len(pdf.pages)
         print(f"[DEBUG PDF] Total pages: {total_pages}")
-        for i, page in enumerate(pdf.pages):
+        st.caption(f"📄 Scanning {total_pages} pages…")
+        # Cap scan at 350 pages — Indian annual reports rarely exceed this for financials;
+        # scanning 500+ pages causes timeouts on Streamlit Cloud free tier
+        scan_limit = min(total_pages, 350)
+        for i, page in enumerate(pdf.pages[:scan_limit]):
             # Use only first line of page as heading check
             first_line = (page.extract_text() or "").split("\n")[0].strip()
             # Skip continuation pages (contd.) — they'll be pulled in via extract_first_section
